@@ -138,54 +138,85 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
       appBar: AppBar(title: const Text('Quản lý sản phẩm')),
       body: Consumer<AdminProductProvider>(
         builder: (context, provider, child) {
-          return RefreshIndicator(
-            color: AppTheme.primaryBlue,
-            onRefresh: () => provider.loadProducts(),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          final hasProducts = provider.products.isNotEmpty;
+          final Widget productContent;
+
+          if (provider.isLoading && !hasProducts) {
+            productContent = const Center(
+              child: AppLoading(message: 'Đang tải sản phẩm...'),
+            );
+          } else if (provider.errorMessage != null && !hasProducts) {
+            productContent = Center(
+              child: _ProductErrorView(
+                message: provider.errorMessage!,
+                onRetry: () => provider.loadProducts(),
+              ),
+            );
+          } else if (!hasProducts) {
+            productContent = Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _ProductEmptyView(),
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: provider.isLoading
+                        ? null
+                        : () => provider.loadProducts(),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Tải lại danh sách'),
+                  ),
+                ],
+              ),
+            );
+          } else {
+            productContent = Column(
               children: [
-                _ProductToolbar(
+                if (provider.isLoading || provider.isDeleting)
+                  const LinearProgressIndicator(
+                    minHeight: 3,
+                    color: AppTheme.primaryBlue,
+                  ),
+                Expanded(
+                  child: RefreshIndicator(
+                    color: AppTheme.primaryBlue,
+                    onRefresh: () => provider.loadProducts(),
+                    child: ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      itemCount: provider.products.length,
+                      itemBuilder: (context, index) {
+                        final product = provider.products[index];
+                        return _ProductCard(
+                          product: product,
+                          isBusy: provider.isDeleting,
+                          onEdit: () => _openForm(productId: product.id),
+                          onImages: () => _openImages(product.id),
+                          onHide: () => _confirmHideProduct(product),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
+
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+                child: _ProductToolbar(
                   controller: _searchController,
                   isLoading: provider.isLoading,
                   onSearch: _submitSearch,
                   onChanged: () => setState(() {}),
                   onAdd: () => _openForm(),
                 ),
-                const SizedBox(height: 16),
-                if (provider.isLoading && provider.products.isEmpty)
-                  const SizedBox(
-                    height: 360,
-                    child: AppLoading(message: 'Đang tải sản phẩm...'),
-                  )
-                else if (provider.errorMessage != null &&
-                    provider.products.isEmpty)
-                  _ProductErrorView(
-                    message: provider.errorMessage!,
-                    onRetry: () => provider.loadProducts(),
-                  )
-                else if (provider.products.isEmpty)
-                  const _ProductEmptyView()
-                else ...[
-                  if (provider.isLoading || provider.isDeleting)
-                    const Padding(
-                      padding: EdgeInsets.only(bottom: 12),
-                      child: LinearProgressIndicator(
-                        minHeight: 3,
-                        color: AppTheme.primaryBlue,
-                      ),
-                    ),
-                  ...provider.products.map(
-                    (product) => _ProductCard(
-                      product: product,
-                      isBusy: provider.isDeleting,
-                      onEdit: () => _openForm(productId: product.id),
-                      onImages: () => _openImages(product.id),
-                      onHide: () => _confirmHideProduct(product),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+              ),
+              const SizedBox(height: 16),
+              Expanded(child: productContent),
+            ],
           );
         },
       ),
