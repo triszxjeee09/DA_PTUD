@@ -30,7 +30,7 @@ Tài khoản mẫu (mật khẩu chung `12345678`):
 3. Khởi động backend trước, sau đó chạy app trên emulator. Emulator Android mặc định gọi API qua `10.0.2.2:8082`.
 4. Với điện thoại thật, dùng IP LAN máy tính: `flutter run --dart-define=API_BASE_URL=http://<IP-may-tinh>:8082/api/v1`.
 
-Đăng nhập bằng email, username hoặc số điện thoại. Google Sign-In đã được gỡ khỏi ứng dụng vì backend đồ án chưa hỗ trợ OAuth.
+Đăng nhập bằng email, username hoặc số điện thoại.
 
 ## Firebase và tích hợp ngoài
 
