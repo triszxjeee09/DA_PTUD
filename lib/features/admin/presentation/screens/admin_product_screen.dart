@@ -208,7 +208,6 @@ class _AdminProductScreenState extends State<AdminProductScreen> {
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
                 child: _ProductToolbar(
                   controller: _searchController,
-                  isLoading: provider.isLoading,
                   onSearch: _submitSearch,
                   onChanged: () => setState(() {}),
                   onAdd: () => _openForm(),
@@ -262,14 +261,12 @@ class AdminProductFormPlaceholderScreen extends StatelessWidget {
 class _ProductToolbar extends StatelessWidget {
   const _ProductToolbar({
     required this.controller,
-    required this.isLoading,
     required this.onSearch,
     required this.onChanged,
     required this.onAdd,
   });
 
   final TextEditingController controller;
-  final bool isLoading;
   final Future<void> Function() onSearch;
   final VoidCallback onChanged;
   final VoidCallback onAdd;
@@ -301,7 +298,9 @@ class _ProductToolbar extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         AdminActionButton(
-          onPressed: isLoading ? null : onAdd,
+          // Adding a product is independent of the product-list request.
+          // Keep this available when the list is loading or its request hangs.
+          onPressed: onAdd,
           icon: Icons.add_rounded,
           label: '+ Thêm sản phẩm',
         ),
@@ -384,16 +383,25 @@ class _ProductCard extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: onImages,
-                    icon: const Icon(Icons.image_rounded),
-                    label: const Text('Quản lý ảnh'),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: onImages,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 52),
+                      ),
+                      icon: const Icon(Icons.image_rounded),
+                      label: const Text('Quản lý ảnh'),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
                       OutlinedButton.icon(
                         onPressed: onEdit,
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 52),
+                        ),
                         icon: const Icon(Icons.edit_rounded),
                         label: const Text('Sửa'),
                       ),

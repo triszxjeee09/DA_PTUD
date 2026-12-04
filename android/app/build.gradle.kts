@@ -12,7 +12,8 @@ if (file("google-services.json").isFile) {
 
 android {
     namespace = "vn.antam.pharma"
-    compileSdk = flutter.compileSdkVersion
+    // Android SDK Platform 37 is installed on this machine.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

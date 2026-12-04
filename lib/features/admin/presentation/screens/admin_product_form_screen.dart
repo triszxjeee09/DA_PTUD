@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../app/routes.dart';
 import '../../../../app/theme.dart';
 import '../../../../core/widgets/app_loading.dart';
+import '../../../../core/widgets/xfile_image.dart';
 import '../../../auth/providers/auth_provider.dart';
 import '../../../brand/providers/brand_provider.dart';
 import '../../../category/providers/category_provider.dart';
@@ -22,6 +24,7 @@ class AdminProductFormScreen extends StatefulWidget {
 
 class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _imagePicker = ImagePicker();
   final _nameController = TextEditingController();
   final _skuController = TextEditingController();
   final _slugController = TextEditingController();
@@ -48,6 +51,8 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   bool _isFeatured = false;
   bool _isActive = true;
   bool _didStart = false;
+  bool _slugWasEdited = false;
+  List<XFile> _selectedImages = const [];
 
   bool get _isEditing => widget.productId?.trim().isNotEmpty ?? false;
 
@@ -134,6 +139,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     _nameController.text = product.name;
     _skuController.text = product.sku;
     _slugController.text = product.slug;
+    _slugWasEdited = product.slug.trim().isNotEmpty;
     _shortDescriptionController.text = product.shortDescription ?? '';
     _descriptionController.text = product.description ?? '';
     _ingredientsController.text = product.ingredients ?? '';
@@ -163,7 +169,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   }
 
   void _generateSlugWhenEmpty() {
-    if (_slugController.text.trim().isNotEmpty) {
+    if (_slugWasEdited) {
       return;
     }
 
@@ -175,8 +181,36 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     _slugController.text = slug;
   }
 
+  void _onSlugChanged(String value) {
+    _slugWasEdited = value.trim().isNotEmpty;
+    if (!_slugWasEdited) {
+      _generateSlugWhenEmpty();
+    }
+  }
+
+  Future<void> _pickImages() async {
+    try {
+      final images = await _imagePicker.pickMultiImage(imageQuality: 85);
+      if (!mounted || images.isEmpty) {
+        return;
+      }
+
+      setState(() => _selectedImages = images);
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Không thể mở thư viện ảnh. Vui lòng thử lại.');
+      }
+    }
+  }
+
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
+
+    final submissionError = _submissionValidationError();
+    if (submissionError != null) {
+      _showMessage(submissionError);
+      return;
+    }
 
     if (!(_formKey.currentState?.validate() ?? false)) {
       return;
@@ -225,10 +259,80 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       return;
     }
 
+    var imageUploadMessage;
+    if (_selectedImages.isNotEmpty) {
+      final productId = provider.selectedProduct?.id;
+      if (productId == null || productId.trim().isEmpty) {
+        imageUploadMessage =
+            'Sản phẩm đã được lưu nhưng không lấy được mã để tải ảnh lên.';
+      } else {
+        final imagesUploaded = await provider.uploadProductImages(
+          productId,
+          _selectedImages,
+        );
+        if (!imagesUploaded) {
+          imageUploadMessage =
+              'Sản phẩm đã được lưu nhưng ảnh chưa tải lên: '
+              '${provider.errorMessage ?? 'Vui lòng thử lại trong Quản lý ảnh.'}';
+        }
+      }
+    }
+
+    if (!mounted) {
+      return;
+    }
+
     _showMessage(
-      _isEditing ? 'Cập nhật sản phẩm thành công' : 'Thêm sản phẩm thành công',
+      imageUploadMessage ??
+          (_isEditing
+              ? 'Cập nhật sản phẩm thành công'
+              : 'Thêm sản phẩm thành công'),
     );
     Navigator.of(context).pop(true);
+  }
+
+  String? _submissionValidationError() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      return 'Vui lòng nhập tên sản phẩm.';
+    }
+
+    if (_skuController.text.trim().isEmpty) {
+      return 'Vui lòng nhập mã SKU.';
+    }
+
+    final slug = _slugController.text.trim().isEmpty
+        ? _toSlug(name)
+        : _slugController.text.trim();
+    if (slug.isEmpty) {
+      return 'Không tạo được đường dẫn sản phẩm. Hãy kiểm tra tên sản phẩm.';
+    }
+
+    if (_emptyToNull(_categoryId) == null) {
+      return 'Vui lòng chọn danh mục sản phẩm.';
+    }
+
+    if (_unitController.text.trim().isEmpty) {
+      return 'Vui lòng nhập Đơn vị trong phần Giá và trạng thái.';
+    }
+
+    final price = _readMoney(_priceController.text);
+    if (price <= 0) {
+      return 'Giá bán phải lớn hơn 0.';
+    }
+
+    final originalPriceText = _originalPriceController.text.trim();
+    final originalPrice = _readNullableMoney(originalPriceText);
+    if (originalPriceText.isNotEmpty &&
+        (originalPrice == null || originalPrice <= 0)) {
+      return 'Giá gốc phải là số lớn hơn 0.';
+    }
+
+    if (originalPrice != null && originalPrice < price) {
+      return 'Giá gốc không được thấp hơn giá bán.';
+    }
+
+    return null;
   }
 
   void _openImages() {
@@ -255,7 +359,10 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     final adminProvider = context.watch<AdminProductProvider>();
     final categoryProvider = context.watch<CategoryProvider>();
     final brandProvider = context.watch<BrandProvider>();
-    final isBusy = adminProvider.isSaving || adminProvider.isLoadingDetail;
+    final isBusy =
+        adminProvider.isSaving ||
+        adminProvider.isUploadingImages ||
+        adminProvider.isLoadingDetail;
 
     return Scaffold(
       appBar: AppBar(
@@ -277,6 +384,69 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                   const SizedBox(height: 16),
                 ],
                 _FieldGroup(
+                  title: 'Ảnh sản phẩm',
+                  children: [
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: isBusy ? null : _pickImages,
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: Text(
+                          _selectedImages.isEmpty
+                              ? 'Chọn ảnh'
+                              : 'Chọn lại ảnh (${_selectedImages.length})',
+                        ),
+                      ),
+                    ),
+                    if (_selectedImages.isNotEmpty) ...[
+                      SizedBox(
+                        height: 96,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _selectedImages.length,
+                          separatorBuilder: (_, __) =>
+                              const SizedBox(width: 10),
+                          itemBuilder: (context, index) => Stack(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: XFileImage(
+                                  file: _selectedImages[index],
+                                  width: 92,
+                                  height: 92,
+                                ),
+                              ),
+                              Positioned(
+                                top: 4,
+                                right: 4,
+                                child: IconButton.filledTonal(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Bỏ ảnh này',
+                                  onPressed: isBusy
+                                      ? null
+                                      : () => setState(() {
+                                          _selectedImages = List.of(
+                                            _selectedImages,
+                                          )..removeAt(index);
+                                        }),
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Text(
+                        'Ảnh đầu tiên sẽ được dùng làm ảnh đại diện.',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 20),
+                _FieldGroup(
                   title: 'Thông tin cơ bản',
                   children: [
                     _TextInput(
@@ -289,7 +459,11 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                       label: 'SKU',
                       validator: _required('SKU không được rỗng'),
                     ),
-                    _TextInput(controller: _slugController, label: 'Slug'),
+                    _TextInput(
+                      controller: _slugController,
+                      label: 'Slug',
+                      onChanged: _onSlugChanged,
+                    ),
                     DropdownButtonFormField<String>(
                       initialValue: _safeDropdownValue(
                         _categoryId,
@@ -441,6 +615,20 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                       keyboardType: const TextInputType.numberWithOptions(
                         decimal: true,
                       ),
+                      validator: (value) {
+                        final originalPrice = _readNullableMoney(value);
+                        if (value?.trim().isNotEmpty == true &&
+                            (originalPrice == null || originalPrice <= 0)) {
+                          return 'Giá gốc phải là số lớn hơn 0';
+                        }
+
+                        if (originalPrice != null &&
+                            originalPrice < _readMoney(_priceController.text)) {
+                          return 'Giá gốc không được thấp hơn giá bán';
+                        }
+
+                        return null;
+                      },
                     ),
                     _SwitchRow(
                       title: 'Cần đơn thuốc',
@@ -678,6 +866,7 @@ class _TextInput extends StatelessWidget {
     this.maxLines = 1,
     this.keyboardType,
     this.validator,
+    this.onChanged,
   });
 
   final TextEditingController controller;
@@ -685,6 +874,7 @@ class _TextInput extends StatelessWidget {
   final int maxLines;
   final TextInputType? keyboardType;
   final FormFieldValidator<String>? validator;
+  final ValueChanged<String>? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -693,6 +883,7 @@ class _TextInput extends StatelessWidget {
       maxLines: maxLines,
       keyboardType: keyboardType,
       validator: validator,
+      onChanged: onChanged,
       decoration: InputDecoration(labelText: label),
     );
   }

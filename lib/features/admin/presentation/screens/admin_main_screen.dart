@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../../../app/theme.dart';
 import '../../../../core/widgets/require_admin.dart';
+import '../../providers/admin_dashboard_provider.dart';
 import 'admin_account_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'admin_order_screen.dart';
@@ -18,18 +20,29 @@ class AdminMainScreen extends StatefulWidget {
 class _AdminMainScreenState extends State<AdminMainScreen> {
   int _currentIndex = 0;
 
-  final List<Widget> _screens = const [
-    RequireAdmin(child: AdminDashboardScreen()),
-    RequireAdmin(child: AdminProductScreen()),
-    RequireAdmin(child: AdminOrderScreen()),
-    RequireAdmin(child: AdminPrescriptionScreen()),
-    AdminAccountScreen(),
-  ];
+  late final List<Widget?> _screens = List<Widget?>.filled(5, null)
+    ..[0] = const RequireAdmin(child: AdminDashboardScreen());
+
+  Widget _screenFor(int index) {
+    return switch (index) {
+      0 => const RequireAdmin(child: AdminDashboardScreen()),
+      1 => const RequireAdmin(child: AdminProductScreen()),
+      2 => const RequireAdmin(child: AdminOrderScreen()),
+      3 => const RequireAdmin(child: AdminPrescriptionScreen()),
+      _ => const AdminAccountScreen(),
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(index: _currentIndex, children: _screens),
+      body: IndexedStack(
+        index: _currentIndex,
+        children: [
+          for (var index = 0; index < _screens.length; index++)
+            _screens[index] ?? const SizedBox.shrink(),
+        ],
+      ),
       bottomNavigationBar: DecoratedBox(
         decoration: BoxDecoration(
           color: Colors.white,
@@ -68,9 +81,15 @@ class _AdminMainScreenState extends State<AdminMainScreen> {
             selectedIndex: _currentIndex,
             elevation: 0,
             onDestinationSelected: (index) {
+              final previousIndex = _currentIndex;
               setState(() {
                 _currentIndex = index;
+                _screens[index] ??= _screenFor(index);
               });
+
+              if (index == 0 && previousIndex != 0) {
+                context.read<AdminDashboardProvider>().loadDashboard();
+              }
             },
             destinations: const [
               NavigationDestination(

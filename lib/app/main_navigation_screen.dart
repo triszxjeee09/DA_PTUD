@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
+import '../features/auth/providers/auth_provider.dart';
 import '../core/widgets/require_auth.dart';
 import '../features/account/presentation/screens/account_screen.dart';
 import '../features/cart/presentation/screens/cart_screen.dart';
 import '../features/category/presentation/screens/category_browser_screen.dart';
 import '../features/home/presentation/screens/home_screen.dart';
 import '../features/order/presentation/screens/order_history_screen.dart';
+import 'routes.dart';
 import 'theme.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -17,6 +20,7 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  bool _roleRedirectScheduled = false;
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -28,6 +32,28 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final authenticatedHome = context.select<AuthProvider, String>(
+      (auth) => AppRoutes.authenticatedHomeForUser(auth.currentUser),
+    );
+
+    if (authenticatedHome != AppRoutes.main) {
+      if (!_roleRedirectScheduled) {
+        _roleRedirectScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) {
+            return;
+          }
+
+          Navigator.of(
+            context,
+          ).pushNamedAndRemoveUntil(authenticatedHome, (route) => false);
+        });
+      }
+
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    _roleRedirectScheduled = false;
     return Scaffold(
       body: IndexedStack(index: _currentIndex, children: _screens),
       bottomNavigationBar: DecoratedBox(

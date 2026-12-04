@@ -15,7 +15,7 @@ class AdminNotificationService {
 
   final DioClient _dioClient;
 
-  Future<void> sendNotification(AdminNotificationRequestModel request) async {
+  Future<int> sendNotification(AdminNotificationRequestModel request) async {
     try {
       final response = await _dioClient.post<dynamic>(
         ApiConstants.adminSendNotification,
@@ -32,7 +32,10 @@ class AdminNotificationService {
             statusCode: status,
           );
         }
+        final payload = _asJsonObject(json['data']);
+        return (payload['sentCount'] as num?)?.toInt() ?? 0;
       }
+      throw const ApiException(_defaultErrorMessage);
     } on DioException catch (error) {
       throw _toApiException(error);
     } on ApiException {

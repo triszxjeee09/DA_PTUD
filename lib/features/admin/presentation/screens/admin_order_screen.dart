@@ -28,16 +28,20 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
     _StatusFilter('Chờ xác nhận', 'PENDING'),
     _StatusFilter('Đã xác nhận', 'CONFIRMED'),
     _StatusFilter('Đang chuẩn bị', 'PREPARING'),
+    _StatusFilter('Đang xử lý', 'PROCESSING'),
     _StatusFilter('Đang giao', 'SHIPPING'),
     _StatusFilter('Đã giao', 'DELIVERED'),
+    _StatusFilter('Hoàn tất', 'COMPLETED'),
     _StatusFilter('Đã hủy', 'CANCELLED'),
   ];
 
   static const _updateStatuses = [
     _StatusFilter('Đã xác nhận', 'CONFIRMED'),
     _StatusFilter('Đang chuẩn bị', 'PREPARING'),
+    _StatusFilter('Đang xử lý', 'PROCESSING'),
     _StatusFilter('Đang giao', 'SHIPPING'),
     _StatusFilter('Đã giao', 'DELIVERED'),
+    _StatusFilter('Hoàn tất', 'COMPLETED'),
     _StatusFilter('Đã hủy', 'CANCELLED'),
   ];
 
@@ -70,7 +74,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             children: [
               Text(
-                'Cập nhật trạng thái',
+                'Cập nhật trạng thái · ${order.orderCode}',
                 style: Theme.of(
                   context,
                 ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
@@ -202,6 +206,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                     ),
                   ...provider.orders.map(
                     (order) => _OrderCard(
+                      key: ValueKey(order.id),
                       order: order,
                       isBusy: provider.isUpdating,
                       onDetail: () => Navigator.of(context).pushNamed(
@@ -228,6 +233,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
 
 class _OrderCard extends StatelessWidget {
   const _OrderCard({
+    super.key,
     required this.order,
     required this.isBusy,
     required this.onDetail,

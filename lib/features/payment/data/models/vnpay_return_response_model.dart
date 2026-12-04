@@ -5,6 +5,7 @@ class VnPayReturnResponseModel {
     this.transactionNo,
     this.bankCode,
     this.orderInfo,
+    this.orderId,
     this.orderCode,
     this.amount = 0,
     this.message,
@@ -16,6 +17,7 @@ class VnPayReturnResponseModel {
   final String? transactionNo;
   final String? bankCode;
   final String? orderInfo;
+  final String? orderId;
   final String? orderCode;
   final double amount;
   final String? message;
@@ -28,6 +30,7 @@ class VnPayReturnResponseModel {
       transactionNo: _readNullableString(json['transactionNo']),
       bankCode: _readNullableString(json['bankCode']),
       orderInfo: _readNullableString(json['orderInfo']),
+      orderId: _readNullableString(json['orderId']),
       orderCode: _readNullableString(json['orderCode']),
       amount: _readDouble(json['amount']),
       message: _readNullableString(json['message']),
@@ -42,6 +45,7 @@ class VnPayReturnResponseModel {
       'transactionNo': transactionNo,
       'bankCode': bankCode,
       'orderInfo': orderInfo,
+      'orderId': orderId,
       'orderCode': orderCode,
       'amount': amount,
       'message': message,

@@ -27,7 +27,7 @@ class AdminActionButton extends StatelessWidget {
       style: FilledButton.styleFrom(
         backgroundColor: accentColor,
         foregroundColor: Colors.white,
-        minimumSize: const Size.fromHeight(48),
+        minimumSize: const Size(0, 48),
       ),
     );
   }

@@ -47,7 +47,7 @@ class _CartScreenState extends State<CartScreen> {
     _showUpdateResult(success, provider.errorMessage);
   }
 
-  void _checkout() {
+  Future<void> _checkout() async {
     final cart = context.read<CartProvider>().cart;
     final isEmpty = cart == null || cart.items.isEmpty;
 
@@ -56,7 +56,15 @@ class _CartScreenState extends State<CartScreen> {
       return;
     }
 
-    Navigator.of(context).pushNamed(AppRoutes.selectAddress);
+    final selectedAddress = await Navigator.of(
+      context,
+    ).pushNamed(AppRoutes.selectAddress);
+
+    if (!mounted || selectedAddress == null) {
+      return;
+    }
+
+    await Navigator.of(context).pushNamed(AppRoutes.checkout);
   }
 
   void _showUpdateResult(bool success, String? errorMessage) {
@@ -137,7 +145,10 @@ class _CartScreenState extends State<CartScreen> {
             ],
           ),
           child: ElevatedButton.icon(
-            onPressed: provider.isUpdating ? null : _checkout,
+            onPressed:
+                provider.isLoading || provider.isUpdating || items.isEmpty
+                ? null
+                : _checkout,
             iconAlignment: IconAlignment.end,
             icon: const Icon(Icons.arrow_forward),
             label: const Text('Tiến hành đặt hàng'),
