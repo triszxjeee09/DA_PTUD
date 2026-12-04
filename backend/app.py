@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import sqlite3
+import sys
 from email import policy
 from email.parser import BytesParser
 from datetime import datetime, timedelta, timezone
@@ -16,8 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent
-import sys
 sys.path.insert(0, str(ROOT))
 import extras  # tính năng mở rộng: yêu thích, nhắc thuốc, chat, điểm thưởng...
 import vnpay
