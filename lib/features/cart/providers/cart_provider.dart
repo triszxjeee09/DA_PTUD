@@ -26,6 +26,10 @@ class CartProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
 
   Future<void> loadCart() async {
+    if (_isLoading) {
+      return;
+    }
+
     _setLoading(true);
 
     try {

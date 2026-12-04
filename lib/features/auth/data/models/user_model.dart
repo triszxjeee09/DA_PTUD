@@ -104,7 +104,10 @@ class UserModel {
   }
 
   static String normalizeRole(String role) {
-    return role.trim().replaceFirst('ROLE_', '').toUpperCase();
+    final normalized = role.trim().toUpperCase();
+    return normalized.startsWith('ROLE_')
+        ? normalized.substring('ROLE_'.length)
+        : normalized;
   }
 
   static String _readString(Object? value) {

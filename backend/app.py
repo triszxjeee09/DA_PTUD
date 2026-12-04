@@ -20,11 +20,12 @@ ROOT = Path(__file__).resolve().parent
 import sys
 sys.path.insert(0, str(ROOT))
 import extras  # tính năng mở rộng: yêu thích, nhắc thuốc, chat, điểm thưởng...
+import vnpay
 DB_PATH = Path(os.environ.get("PHARMA_DB", ROOT / "data" / "an_tam_pharma.sqlite3"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR = Path(os.environ.get("PHARMA_UPLOADS", ROOT / "uploads"))
 ALLOWED_UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
-BUILD_VERSION = "2026-11-24-r6"  # tăng số này mỗi lần sửa backend để biết đang chạy bản nào
+BUILD_VERSION = "2026-12-04-r11"  # tăng số này mỗi lần sửa backend để biết đang chạy bản nào
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 NOW = lambda: datetime.now(timezone.utc).isoformat()
 FCM = None
@@ -171,6 +172,90 @@ def api(data=None, message="Thành công", status=200):
     return {"status": status, "message": message, "data": data}
 
 
+def process_vnpay_result(db, params):
+    """Verify a signed VNPay callback and update its payment/order once."""
+    settings = vnpay.config()
+    if not settings["enabled"]:
+        return {"valid": False, "rspCode": "99", "message": "VNPay chưa được cấu hình"}
+    if not vnpay.verify(params, settings):
+        return {"valid": False, "rspCode": "97", "message": "Sai chữ ký VNPay"}
+    if str(params.get("vnp_TmnCode", "")) != str(settings["tmnCode"]):
+        return {"valid": False, "rspCode": "97", "message": "Sai mã merchant VNPay"}
+
+    txn_ref = str(params.get("vnp_TxnRef", "")).strip()
+    payment_row = db.execute(
+        "SELECT id,ownerId,payload FROM records "
+        "WHERE kind='payments' AND json_extract(payload,'$.txnRef')=? LIMIT 1",
+        (txn_ref,),
+    ).fetchone()
+    if not payment_row:
+        return {"valid": False, "rspCode": "01", "message": "Không tìm thấy giao dịch"}
+
+    payment = json.loads(payment_row["payload"])
+    order_row = db.execute(
+        "SELECT payload FROM records WHERE kind='orders' AND id=? AND ownerId=?",
+        (payment.get("orderId"), payment_row["ownerId"]),
+    ).fetchone()
+    if not order_row:
+        return {"valid": False, "rspCode": "01", "message": "Không tìm thấy đơn hàng"}
+    order = json.loads(order_row["payload"])
+
+    try:
+        received_amount = int(str(params.get("vnp_Amount", "")))
+        expected_amount = int(round(float(payment.get("amount", 0)))) * 100
+        order_amount = int(round(float(order.get("finalAmount", 0)))) * 100
+    except (TypeError, ValueError, OverflowError):
+        return {"valid": False, "rspCode": "04", "message": "Số tiền giao dịch không hợp lệ"}
+    if received_amount != expected_amount or expected_amount != order_amount:
+        return {"valid": False, "rspCode": "04", "message": "Số tiền giao dịch không khớp"}
+
+    response_code = str(params.get("vnp_ResponseCode", ""))
+    transaction_status = str(params.get("vnp_TransactionStatus", ""))
+    callback_success = response_code == "00" and transaction_status == "00"
+    current_status = str(payment.get("paymentStatus", "PENDING"))
+    already_processed = current_status in {"PAID", "FAILED", "CANCELLED"}
+    if not already_processed:
+        payment_status = "PAID" if callback_success else "FAILED"
+        payment["paymentStatus"] = payment_status
+        payment["paymentStatusLabel"] = (
+            "Đã thanh toán" if payment_status == "PAID" else "Thanh toán thất bại"
+        )
+        payment["transactionCode"] = params.get("vnp_TransactionNo")
+        payment["bankCode"] = params.get("vnp_BankCode")
+        payment["responseCode"] = response_code
+        payment["paidAt"] = NOW() if payment_status == "PAID" else None
+        payment["updatedAt"] = NOW()
+        db.execute(
+            "UPDATE records SET payload=? WHERE kind='payments' AND id=?",
+            (json.dumps(payment, ensure_ascii=False), payment_row["id"]),
+        )
+
+        order["paymentStatus"] = payment_status
+        order["updatedAt"] = NOW()
+        db.execute(
+            "UPDATE records SET payload=? WHERE kind='orders' AND id=?",
+            (json.dumps(order, ensure_ascii=False), order["id"]),
+        )
+
+    success = payment.get("paymentStatus") == "PAID"
+    return {
+        "valid": True,
+        "success": success,
+        "alreadyProcessed": already_processed,
+        "rspCode": "02" if already_processed else "00",
+        "message": "Giao dịch đã được ghi nhận" if success else "Thanh toán thất bại hoặc đã bị hủy",
+        "responseCode": response_code,
+        "transactionStatus": transaction_status,
+        "transactionNo": params.get("vnp_TransactionNo"),
+        "bankCode": params.get("vnp_BankCode"),
+        "orderInfo": params.get("vnp_OrderInfo"),
+        "orderId": order.get("id"),
+        "orderCode": order.get("orderCode"),
+        "amount": received_amount / 100,
+        "paymentStatus": payment.get("paymentStatus"),
+    }
+
+
 def log_activity(db, user, action, entity_name, entity_id=None, description=None):
     if not user:
         return
@@ -200,6 +285,42 @@ def rowdict(row):
     for key in ("isActive", "isFeatured", "requiresPrescription"):
         if key in item: item[key] = bool(item[key])
     return item
+
+
+def revenue_order_records(db, orders):
+    """Return paid or completed sales, ignoring duplicate payment attempts."""
+    payments = {}
+    for row in db.execute(
+        "SELECT payload FROM records WHERE kind='payments' ORDER BY createdAt DESC"
+    ):
+        payment = json.loads(row["payload"])
+        order_id = payment.get("orderId")
+        if order_id and order_id not in payments and payment.get("paymentStatus") == "PAID":
+            payments[order_id] = payment
+
+    result = []
+    for order in orders:
+        payment = payments.get(order.get("id"))
+        is_paid = order.get("paymentStatus") == "PAID" or payment is not None
+        is_completed = order.get("orderStatus") in extras.DONE_STATUSES
+        if not (is_paid or is_completed) or order.get("paymentStatus") == "REFUNDED" or order.get("orderStatus") == "CANCELLED":
+            continue
+        result.append((order, payment))
+    return result
+
+
+def local_date(value):
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(
+            timezone(timedelta(hours=extras.TZ_HOURS))
+        ).date()
+    except (TypeError, ValueError):
+        return None
 
 
 def save_product(db, data, product_id=None, existing=None):
@@ -288,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
         with connect() as db:
             self._db = db
             user = self.user(db)
-            if path == "/health": return self.send_json(api({"status":"UP","database":"SQLite","file":str(DB_PATH),"version":BUILD_VERSION,"source":str(Path(__file__).resolve()),"momoSandbox":extras.momo.config()["isSandbox"],"bankAccountIsSample":extras.bank_info()["accountNo"]=="0123456789"}))
+            if path == "/health": return self.send_json(api({"status":"UP","database":"SQLite","file":str(DB_PATH),"version":BUILD_VERSION,"source":str(Path(__file__).resolve()),"momoSandbox":extras.momo.config()["isSandbox"],"vnpayEnabled":vnpay.config()["enabled"],"bankAccountIsSample":extras.bank_info()["accountNo"]=="0123456789"}))
             if path == "/auth/login" and method == "POST":
                 key = str(data.get("username", data.get("email", ""))).strip().lower()
                 u = db.execute("SELECT * FROM users WHERE lower(username)=? OR lower(email)=? OR phone=?", (key,key,key)).fetchone()
@@ -546,16 +667,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(api({"content":content,"page":page,"size":size,"totalElements":total,"totalPages":max(1,(total+size-1)//size),"last":(page+1)*size>=total,"first":page==0,"numberOfElements":len(content),"empty":not content}))
             if path == "/admin/dashboard/overview":
                 orders=[json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='orders'")]; rx=[json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='prescriptions'")]
-                return self.send_json(api({"totalUsers":db.execute("SELECT count(*) FROM users").fetchone()[0],"totalProducts":db.execute("SELECT count(*) FROM products").fetchone()[0],"totalOrders":len(orders),"totalPendingOrders":sum(x.get("orderStatus")=="PENDING" for x in orders),"totalDeliveredOrders":sum(x.get("orderStatus") in extras.DONE_STATUSES for x in orders),"totalPrescriptions":len(rx),"totalPendingPrescriptions":sum(x.get("status")=="PENDING" for x in rx),"totalPharmacies":db.execute("SELECT count(*) FROM records WHERE kind='pharmacies'").fetchone()[0],"totalReviews":db.execute("SELECT count(*) FROM records WHERE kind='reviews'").fetchone()[0],"totalRevenue":sum(float(x.get("finalAmount",0) or 0) for x in orders if x.get("orderStatus")=="COMPLETED")}))
+                revenue_orders=revenue_order_records(db,orders)
+                total_revenue=sum(float(order.get("finalAmount",payment.get("amount",0) if payment else 0) or 0) for order,payment in revenue_orders)
+                return self.send_json(api({"totalUsers":db.execute("SELECT count(*) FROM users").fetchone()[0],"totalProducts":db.execute("SELECT count(*) FROM products").fetchone()[0],"totalOrders":len(orders),"totalPendingOrders":sum(x.get("orderStatus")=="PENDING" for x in orders),"totalDeliveredOrders":sum(x.get("orderStatus") in extras.DONE_STATUSES for x in orders),"totalPrescriptions":len(rx),"totalPendingPrescriptions":sum(x.get("status")=="PENDING" for x in rx),"totalPharmacies":db.execute("SELECT count(*) FROM records WHERE kind='pharmacies'").fetchone()[0],"totalReviews":db.execute("SELECT count(*) FROM records WHERE kind='reviews'").fetchone()[0],"totalRevenue":total_revenue}))
             if path == "/admin/dashboard/order-status":
                 orders=[json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='orders'")]; labels={"PENDING":"Chờ xác nhận","CONFIRMED":"Đã xác nhận","PREPARING":"Đang chuẩn bị","PROCESSING":"Đang xử lý","SHIPPING":"Đang giao","DELIVERED":"Đã giao","COMPLETED":"Hoàn tất","CANCELLED":"Đã hủy"}
                 return self.send_json(api([{"status":key,"statusLabel":label,"count":sum(x.get("orderStatus")==key for x in orders)} for key,label in labels.items()]))
             if path == "/admin/dashboard/revenue/last-7-days":
+                orders=[json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='orders'")]
                 by_day={}
-                for r in db.execute("SELECT payload FROM records WHERE kind='orders'"):
-                    order=json.loads(r["payload"]); date=str(order.get("createdAt",""))[:10]
-                    if order.get("orderStatus") in extras.DONE_STATUSES:
-                        d=by_day.setdefault(date,{"revenue":0,"orderCount":0}); d["revenue"]+=float(order.get("finalAmount",0) or 0); d["orderCount"]+=1
+                for order,payment in revenue_order_records(db,orders):
+                    # Dashboard uses the same date shown on the order/invoice, not paidAt.
+                    created_at=str(order.get("createdAt") or "")
+                    order_day=created_at[:10] if len(created_at)>=10 else None
+                    if not order_day:
+                        continue
+                    d=by_day.setdefault(order_day,{"revenue":0,"orderCount":0})
+                    d["revenue"]+=float(order.get("finalAmount",(payment or {}).get("amount",0)) or 0)
+                    d["orderCount"]+=1
                 today=datetime.now(timezone.utc).date(); result=[]
                 for offset in range(6,-1,-1):
                     day=today-timedelta(days=offset); label=day.strftime("%d/%m"); record=by_day.get(day.isoformat(),{"revenue":0,"orderCount":0}); result.append({"label":label,**record})
@@ -634,7 +763,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(api(count))
             if path == "/notifications" and method == "GET":
                 if not user: return self.send_json(api(None,"Vui lòng đăng nhập",401),401)
-                return self.send_json(api([json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='notifications' AND ownerId=? ORDER BY createdAt DESC",(user["id"],))]))
+                notifications=[json.loads(r["payload"]) for r in db.execute("SELECT payload FROM records WHERE kind='notifications' AND ownerId=? ORDER BY createdAt DESC",(user["id"],))]
+                page=max(0,int(q.get("page",0))); size=max(1,min(100,int(q.get("size",10)))); total=len(notifications); content=notifications[page*size:(page+1)*size]
+                return self.send_json(api({"content":content,"page":page,"size":size,"totalElements":total,"totalPages":max(1,(total+size-1)//size),"last":(page+1)*size>=total,"first":page==0,"numberOfElements":len(content),"empty":not content}))
             if path.startswith("/notifications/") and user:
                 parts=path.strip("/").split("/"); action=parts[-1]; nid=parts[-2] if len(parts)>2 else ""
                 rows=list(db.execute("SELECT id,payload FROM records WHERE kind='notifications' AND ownerId=?",(user["id"],)))
@@ -703,8 +834,105 @@ class Handler(BaseHTTPRequestHandler):
                 if not files: return self.send_json(api(None,"Vui lòng chọn tệp cần tải lên",400),400)
                 try: return self.send_json(api(self.save_upload(files[0]),201),201)
                 except ValueError as error: return self.send_json(api(None,str(error),400),400)
-            if path.startswith("/payments/vnpay"):
-                return self.send_json(api(None,"VNPay chưa được cấu hình merchant credentials; chọn thanh toán COD hoặc cấu hình sandbox VNPay",503),503)
+            if path == "/payments/vnpay-return" and method == "GET":
+                result = process_vnpay_result(db, q)
+                title = "Thanh toán thành công" if result.get("success") else "Thanh toán chưa hoàn tất"
+                message = str(result.get("message", "Không xác minh được giao dịch"))
+                html = (
+                    "<!doctype html><html lang='vi'><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<title>VNPay - An Tâm Pharma</title>"
+                    "<body style='font:16px sans-serif;text-align:center;padding:48px 20px'>"
+                    f"<h2>{title}</h2><p>{message}</p>"
+                    "<p>Bạn có thể quay lại ứng dụng để xem kết quả.</p></body></html>"
+                )
+                return self.send_json(html, 200 if result.get("valid") else 400)
+            if path == "/payments/vnpay-ipn" and method == "GET":
+                result = process_vnpay_result(db, q)
+                messages = {
+                    "00": "Confirm Success",
+                    "01": "Order not found",
+                    "02": "Order already confirmed",
+                    "04": "Invalid amount",
+                    "97": "Invalid signature",
+                    "99": "VNPay is not configured",
+                }
+                return self.send_json({
+                    "RspCode": result.get("rspCode", "99"),
+                    "Message": messages.get(result.get("rspCode"), "Payment processing error"),
+                })
+            if path == "/payments/vnpay/verify-return" and method == "GET":
+                result = process_vnpay_result(db, q)
+                if not result.get("valid"):
+                    return self.send_json(
+                        api(None, result.get("message", "Không xác minh được giao dịch"), 400),
+                        400,
+                    )
+                return self.send_json(api(result))
+            if path == "/payments/vnpay/create-payment" and method == "POST":
+                if not user:
+                    return self.send_json(api(None, "Vui lòng đăng nhập", 401), 401)
+                settings = vnpay.config()
+                if not settings["enabled"]:
+                    return self.send_json(
+                        api(None, "VNPay chưa cấu hình mã Terminal và Hash Secret sandbox", 503),
+                        503,
+                    )
+                order_id = str(data.get("orderId", "")).strip()
+                order_row = db.execute(
+                    "SELECT ownerId,payload FROM records WHERE kind='orders' AND id=?",
+                    (order_id,),
+                ).fetchone()
+                if not order_row or order_row["ownerId"] != user["id"]:
+                    return self.send_json(api(None, "Không tìm thấy đơn hàng", 404), 404)
+                order = json.loads(order_row["payload"])
+                if order.get("paymentMethod") != "VNPAY":
+                    return self.send_json(api(None, "Đơn hàng không chọn VNPay", 400), 400)
+                if order.get("paymentStatus") == "PAID":
+                    return self.send_json(api(None, "Đơn hàng đã thanh toán", 409), 409)
+                if order.get("orderStatus") == "CANCELLED":
+                    return self.send_json(api(None, "Đơn hàng đã bị hủy", 409), 409)
+                try:
+                    amount = int(round(float(order.get("finalAmount", 0))))
+                    client_ip = self.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+                    if not client_ip:
+                        client_ip = self.client_address[0]
+                    payment_url, txn_ref, _ = vnpay.create_payment_url(
+                        order_code=str(order.get("orderCode", order_id)),
+                        amount_vnd=amount,
+                        client_ip=client_ip,
+                        settings=settings,
+                    )
+                except vnpay.VnPayError as error:
+                    return self.send_json(api(None, str(error), 400), 400)
+                except (TypeError, ValueError, OverflowError):
+                    return self.send_json(api(None, "Số tiền đơn hàng không hợp lệ", 400), 400)
+
+                payment_id = "pay-" + secrets.token_hex(6)
+                payment = {
+                    "id": payment_id,
+                    "orderId": order["id"],
+                    "orderCode": order["orderCode"],
+                    "paymentMethod": "VNPAY",
+                    "amount": amount,
+                    "txnRef": txn_ref,
+                    "transactionCode": None,
+                    "paymentStatus": "PENDING",
+                    "paymentStatusLabel": "Chờ thanh toán",
+                    "createdAt": NOW(),
+                }
+                db.execute(
+                    "INSERT INTO records VALUES(?,?,?,?,?)",
+                    ("payments", payment_id, user["id"], json.dumps(payment, ensure_ascii=False), NOW()),
+                )
+                return self.send_json(api({
+                    "paymentUrl": payment_url,
+                    "orderId": order["id"],
+                    "orderCode": order["orderCode"],
+                    "amount": amount,
+                    "paymentMethod": "VNPAY",
+                    "paymentStatus": "PENDING",
+                }, "Đã tạo giao dịch VNPay"), 201)
             if path.startswith("/payments"):
                 if not user: return self.send_json(api(None,"Vui lòng đăng nhập",401),401)
                 if path=="/payments" and method=="POST":
@@ -776,11 +1004,24 @@ class Handler(BaseHTTPRequestHandler):
                     page=int(q.get("page",0)); size=int(q.get("size",10)); total=len(orders); content=orders[page*size:(page+1)*size]
                     return self.send_json(api({"content":content,"page":page,"size":size,"totalElements":total,"totalPages":max(1,(total+size-1)//size),"last":(page+1)*size>=total,"first":page==0,"numberOfElements":len(content),"empty":not content}))
                 if path.startswith("/orders/admin/") and path.endswith("/status") and method=="PUT":
-                    oid=path.strip("/").split("/")[2]; row=db.execute("SELECT payload FROM records WHERE kind='orders' AND id=?",(oid,)).fetchone()
+                    path_parts=path.strip("/").split("/")
+                    if len(path_parts)!=4 or path_parts[0:2]!=["orders","admin"] or path_parts[3]!="status":
+                        return self.send_json(api(None,"Đường dẫn cập nhật đơn hàng không hợp lệ",404),404)
+                    oid=path_parts[2]
+                    row=db.execute("SELECT payload FROM records WHERE kind='orders' AND id=?",(oid,)).fetchone()
                     if not row: return self.send_json(api(None,"Không tìm thấy đơn hàng",404),404)
-                    order=json.loads(row["payload"]); new_status=str(data.get("status",order["orderStatus"])); order["orderStatus"]=new_status; order["orderStatusLabel"]={"CONFIRMED":"Đã xác nhận","PREPARING":"Đang chuẩn bị","PROCESSING":"Đang xử lý","SHIPPING":"Đang giao","DELIVERED":"Đã giao","COMPLETED":"Hoàn tất","CANCELLED":"Đã hủy"}.get(new_status,new_status); order["updatedAt"]=NOW(); order["statusHistories"].append({"id":"osh-"+secrets.token_hex(4),"status":new_status,"statusLabel":order["orderStatusLabel"],"note":data.get("note"),"changedByName":user.get("fullName"),"createdAt":NOW()})
+                    order=json.loads(row["payload"])
+                    if order.get("id")!=oid:
+                        return self.send_json(api(None,"Mã đơn hàng không khớp",409),409)
+                    new_status=str(data.get("status","")).strip().upper()
+                    labels={"CONFIRMED":"Đã xác nhận","PREPARING":"Đang chuẩn bị","PROCESSING":"Đang xử lý","SHIPPING":"Đang giao","DELIVERED":"Đã giao","COMPLETED":"Hoàn tất","CANCELLED":"Đã hủy"}
+                    if new_status not in labels:
+                        return self.send_json(api(None,"Trạng thái đơn hàng không hợp lệ",400),400)
+                    order["orderStatus"]=new_status; order["orderStatusLabel"]=labels[new_status]; order["updatedAt"]=NOW(); order["statusHistories"].append({"id":"osh-"+secrets.token_hex(4),"status":new_status,"statusLabel":order["orderStatusLabel"],"note":data.get("note"),"changedByName":user.get("fullName"),"createdAt":NOW()})
                     if new_status in extras.DONE_STATUSES: extras.award_order_points(db,send_fcm,order); order["paymentStatus"]="PAID" if order.get("paymentMethod")=="COD" else order.get("paymentStatus")
-                    db.execute("UPDATE records SET payload=? WHERE kind='orders' AND id=?",(json.dumps(order,ensure_ascii=False),oid))
+                    updated=db.execute("UPDATE records SET payload=? WHERE kind='orders' AND id=?",(json.dumps(order,ensure_ascii=False),oid))
+                    if updated.rowcount!=1:
+                        return self.send_json(api(None,"Không thể cập nhật đúng đơn hàng",409),409)
                     extras.notify(db,send_fcm,order["userId"],"Cập nhật đơn hàng",f"Đơn {order['orderCode']}: {order['orderStatusLabel']}","ORDER",oid); log_activity(db,user,"ORDER_STATUS_UPDATE","ORDER",oid,"Cập nhật trạng thái đơn hàng thành "+new_status); return self.send_json(api(order))
                 parts=path.strip("/").split("/"); oid=parts[1] if len(parts)>1 else ""; row=db.execute("SELECT ownerId,payload FROM records WHERE kind='orders' AND id=?",(oid,)).fetchone()
                 if not row: return self.send_json(api(None,"Không tìm thấy đơn hàng",404),404)

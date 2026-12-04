@@ -57,14 +57,18 @@ class _AdminSendNotificationScreenState
     );
 
     try {
-      await _service.sendNotification(request);
+      final sentCount = await _service.sendNotification(request);
 
       if (!mounted) {
         return;
       }
 
-      _showMessage('Gửi thông báo thành công');
-      _clearForm();
+      if (sentCount == 0) {
+        _showMessage('Không có tài khoản nào nhận được thông báo');
+      } else {
+        _showMessage('Đã lưu thông báo cho $sentCount tài khoản');
+        _clearForm();
+      }
     } on ApiException catch (error) {
       if (!mounted) {
         return;

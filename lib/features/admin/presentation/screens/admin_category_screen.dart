@@ -254,17 +254,22 @@ class _CategoryToolbar extends StatelessWidget {
         const SizedBox(height: 12),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: SegmentedButton<bool?>(
-            selected: {selectedFilter},
-            showSelectedIcon: false,
-            onSelectionChanged: isLoading
-                ? null
-                : (values) => onFilterChanged(values.first),
-            segments: const [
-              ButtonSegment(value: null, label: Text('Tất cả')),
-              ButtonSegment(value: true, label: Text('Đang hoạt động')),
-              ButtonSegment(value: false, label: Text('Ngừng hoạt động')),
-            ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width,
+            ),
+            child: SegmentedButton<bool?>(
+              selected: {selectedFilter},
+              showSelectedIcon: false,
+              onSelectionChanged: isLoading
+                  ? null
+                  : (values) => onFilterChanged(values.first),
+              segments: const [
+                ButtonSegment(value: null, label: Text('Tất cả')),
+                ButtonSegment(value: true, label: Text('Đang hoạt động')),
+                ButtonSegment(value: false, label: Text('Ngừng hoạt động')),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),

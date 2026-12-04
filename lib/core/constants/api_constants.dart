@@ -9,6 +9,7 @@ class ApiConstants {
 
   static String get baseUrl {
     if (_configuredBaseUrl.isNotEmpty) {
+      
       return _configuredBaseUrl;
     }
     if (defaultTargetPlatform == TargetPlatform.android && !kIsWeb) {
@@ -49,6 +50,7 @@ class ApiConstants {
   static const String myPayments = '/payments/my-payments';
   static const String vnpayCreatePayment = '/payments/vnpay/create-payment';
   static const String vnpayReturn = '/payments/vnpay-return';
+  static const String vnpayVerifyReturn = '/payments/vnpay/verify-return';
 
   static const String prescriptions = '/prescriptions';
   static const String myPrescriptions = '/prescriptions/my-prescriptions';

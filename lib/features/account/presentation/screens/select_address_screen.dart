@@ -49,7 +49,7 @@ class _SelectAddressScreenState extends State<SelectAddressScreen> {
       return;
     }
 
-    Navigator.of(context).pushNamed(AppRoutes.checkout);
+    Navigator.of(context).pop(selectedAddress);
   }
 
   @override

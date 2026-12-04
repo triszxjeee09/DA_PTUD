@@ -3,7 +3,6 @@ import 'package:provider/provider.dart';
 
 import '../../../../app/routes.dart';
 import '../../../../app/theme.dart';
-import '../../data/models/user_model.dart';
 import '../../providers/auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -45,10 +44,15 @@ class _LoginScreenState extends State<LoginScreen> {
     }
 
     if (success) {
-      Navigator.of(context).pushNamedAndRemoveUntil(
-        _homeRouteForUser(authProvider.currentUser),
-        (route) => false,
+      final homeRoute = AppRoutes.authenticatedHomeForUser(
+        authProvider.currentUser,
       );
+      debugPrint(
+        '[AUTH] Login roles=${authProvider.currentUser?.roles} home=$homeRoute',
+      );
+      Navigator.of(
+        context,
+      ).pushNamedAndRemoveUntil(homeRoute, (route) => false);
       return;
     }
   }
@@ -231,18 +235,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       ),
     );
-  }
-
-  String _homeRouteForUser(UserModel? user) {
-    if (user?.isAdmin ?? false) {
-      return AppRoutes.admin;
-    }
-
-    if (user?.isPharmacist ?? false) {
-      return AppRoutes.pharmacist;
-    }
-
-    return AppRoutes.main;
   }
 }
 

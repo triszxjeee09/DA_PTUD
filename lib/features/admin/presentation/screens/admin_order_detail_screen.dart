@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/routes.dart';
 import '../../../../app/theme.dart';
+import '../../../../core/errors/api_exception.dart';
 import '../../../../core/network/json_api.dart';
 import '../../../../core/utils/currency_formatter.dart';
 
@@ -19,8 +20,10 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
   static const Map<String, String> _statuses = {
     'CONFIRMED': 'Đã xác nhận',
     'PREPARING': 'Đang chuẩn bị',
+    'PROCESSING': 'Đang xử lý',
     'SHIPPING': 'Đang giao',
     'DELIVERED': 'Đã giao',
+    'COMPLETED': 'Hoàn tất',
     'CANCELLED': 'Đã hủy',
   };
 
@@ -37,6 +40,10 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
   }
 
   Future<void> _load() async {
+    if (!mounted) {
+      return;
+    }
+
     setState(() {
       _loading = true;
       _error = null;
@@ -46,25 +53,38 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
     } catch (error) {
       _error = JsonApi.message(error);
     }
-    if (mounted) {
-      setState(() => _loading = false);
+    if (!mounted) {
+      return;
     }
+
+    setState(() => _loading = false);
   }
 
   num _num(Object? value) => num.tryParse('${value ?? ''}') ?? 0;
 
   Future<void> _run(Future<dynamic> Function() action, String success) async {
+    if (!mounted) {
+      return;
+    }
+
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
       await action();
+      if (!mounted) {
+        return;
+      }
+
       messenger.showSnackBar(SnackBar(content: Text(success)));
       await _load();
     } catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(JsonApi.message(error))));
-    }
-    if (mounted) {
-      setState(() => _busy = false);
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(JsonApi.message(error))));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
@@ -75,9 +95,12 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Cập nhật trạng thái', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Cập nhật trạng thái · ${_order?['orderCode'] ?? ''}',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+              ),
             ),
             for (final entry in _statuses.entries)
               ListTile(
@@ -91,35 +114,48 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
     if (status == null) {
       return;
     }
-    await _run(
-      () => _api.put('/orders/admin/${widget.orderId}/status', body: {'status': status}),
-      'Đã cập nhật trạng thái',
-    );
+    await _run(() async {
+      final updated = JsonApi.asMap(
+        await _api.put(
+          '/orders/admin/${widget.orderId}/status',
+          body: {'status': status},
+        ),
+      );
+      if (updated['id']?.toString() != widget.orderId ||
+          updated['orderStatus']?.toString() != status) {
+        throw const ApiException(
+          'Máy chủ trả về đơn hàng khác với đơn đang cập nhật.',
+        );
+      }
+    }, 'Đã cập nhật trạng thái');
   }
 
   Future<void> _confirmPayment() async {
-    final controller = TextEditingController();
+    var transactionCode = '';
     final code = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Xác nhận đã nhận tiền'),
         content: TextField(
-          controller: controller,
+          onChanged: (value) => transactionCode = value,
           decoration: const InputDecoration(
             labelText: 'Mã giao dịch ngân hàng (không bắt buộc)',
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Hủy')),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Hủy'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text.trim()),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(transactionCode.trim()),
             child: const Text('Đã nhận tiền'),
           ),
         ],
       ),
     );
-    controller.dispose();
-    if (code == null) {
+    if (!mounted || code == null) {
       return;
     }
     await _run(
@@ -132,30 +168,36 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
   }
 
   Future<void> _refund() async {
-    final controller = TextEditingController();
+    var refundReasonInput = '';
     final reason = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Hoàn tiền đơn hàng'),
         content: TextField(
-          controller: controller,
+          onChanged: (value) => refundReasonInput = value,
           decoration: const InputDecoration(hintText: 'Lý do hoàn tiền'),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Hủy')),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Hủy'),
+          ),
           FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(controller.text.trim()),
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(refundReasonInput.trim()),
             child: const Text('Hoàn tiền'),
           ),
         ],
       ),
     );
-    controller.dispose();
-    if (reason == null) {
+    if (!mounted || reason == null) {
       return;
     }
     await _run(
-      () => _api.post('/orders/admin/${widget.orderId}/refund', body: {'reason': reason}),
+      () => _api.post(
+        '/orders/admin/${widget.orderId}/refund',
+        body: {'reason': reason},
+      ),
       'Đã hoàn tiền đơn hàng',
     );
   }
@@ -166,8 +208,19 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 110, child: Text(label, style: const TextStyle(color: AppTheme.textSecondary))),
-          Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600))),
+          SizedBox(
+            width: 110,
+            child: Text(
+              label,
+              style: const TextStyle(color: AppTheme.textSecondary),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
         ],
       ),
     );
@@ -176,19 +229,30 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final order = _order;
-    final items = order == null ? <Map<String, dynamic>>[] : JsonApi.asList(order['items']);
-    final history = order == null ? <Map<String, dynamic>>[] : JsonApi.asList(order['statusHistories']);
-    final canConfirmPayment = order != null &&
+    final items = order == null
+        ? <Map<String, dynamic>>[]
+        : JsonApi.asList(order['items']);
+    final history = order == null
+        ? <Map<String, dynamic>>[]
+        : JsonApi.asList(order['statusHistories']);
+    final canConfirmPayment =
+        order != null &&
         order['paymentStatus'] != 'PAID' &&
         order['paymentStatus'] != 'REFUNDED' &&
         order['orderStatus'] != 'CANCELLED';
-    final canRefund = order != null &&
+    final canRefund =
+        order != null &&
         order['paymentStatus'] != 'REFUNDED' &&
-        (order['paymentStatus'] == 'PAID' || order['orderStatus'] == 'CANCELLED');
+        (order['paymentStatus'] == 'PAID' ||
+            order['orderStatus'] == 'CANCELLED');
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F9FF),
-      appBar: AppBar(title: Text(order == null ? 'Chi tiết đơn hàng' : '${order['orderCode']}')),
+      appBar: AppBar(
+        title: Text(
+          order == null ? 'Chi tiết đơn hàng' : '${order['orderCode']}',
+        ),
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : order == null
@@ -210,14 +274,28 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _line('Trạng thái', '${order['orderStatusLabel'] ?? order['orderStatus']}'),
-                        _line('Thanh toán', '${order['paymentMethod']} • ${order['paymentStatus']}'),
-                        _line('Khách hàng', '${order['customerName'] ?? order['receiverName'] ?? ''}'),
-                        _line('Người nhận', '${order['receiverName'] ?? ''} • ${order['receiverPhone'] ?? ''}'),
+                        _line(
+                          'Trạng thái',
+                          '${order['orderStatusLabel'] ?? order['orderStatus']}',
+                        ),
+                        _line(
+                          'Thanh toán',
+                          '${order['paymentMethod']} • ${order['paymentStatus']}',
+                        ),
+                        _line(
+                          'Khách hàng',
+                          '${order['customerName'] ?? order['receiverName'] ?? ''}',
+                        ),
+                        _line(
+                          'Người nhận',
+                          '${order['receiverName'] ?? ''} • ${order['receiverPhone'] ?? ''}',
+                        ),
                         _line('Địa chỉ', '${order['shippingAddress'] ?? ''}'),
                         _line('Chi nhánh', '${order['pharmacyName'] ?? '-'}'),
-                        if ((order['note'] ?? '').toString().isNotEmpty) _line('Ghi chú', '${order['note']}'),
-                        if (order['refundReason'] != null) _line('Hoàn tiền', '${order['refundReason']}'),
+                        if ((order['note'] ?? '').toString().isNotEmpty)
+                          _line('Ghi chú', '${order['note']}'),
+                        if (order['refundReason'] != null)
+                          _line('Hoàn tiền', '${order['refundReason']}'),
                       ],
                     ),
                   ),
@@ -229,21 +307,38 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Sản phẩm', style: TextStyle(fontWeight: FontWeight.w800)),
+                        const Text(
+                          'Sản phẩm',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
                         const SizedBox(height: 8),
                         for (final item in items)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6),
                             child: Row(
                               children: [
-                                Expanded(child: Text('${item['productName']} × ${item['quantity']}')),
-                                Text(CurrencyFormatter.format(_num(item['totalPrice']))),
+                                Expanded(
+                                  child: Text(
+                                    '${item['productName']} × ${item['quantity']}',
+                                  ),
+                                ),
+                                Text(
+                                  CurrencyFormatter.format(
+                                    _num(item['totalPrice']),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
                         const Divider(),
-                        _line('Giảm giá', '-${CurrencyFormatter.format(_num(order['discountAmount']))}'),
-                        _line('Thành tiền', CurrencyFormatter.format(_num(order['finalAmount']))),
+                        _line(
+                          'Giảm giá',
+                          '-${CurrencyFormatter.format(_num(order['discountAmount']))}',
+                        ),
+                        _line(
+                          'Thành tiền',
+                          CurrencyFormatter.format(_num(order['finalAmount'])),
+                        ),
                       ],
                     ),
                   ),
@@ -255,7 +350,10 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Lịch sử xử lý', style: TextStyle(fontWeight: FontWeight.w800)),
+                        const Text(
+                          'Lịch sử xử lý',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
                         const SizedBox(height: 8),
                         for (final h in history.reversed)
                           ListTile(
@@ -264,7 +362,8 @@ class _AdminOrderDetailScreenState extends State<AdminOrderDetailScreen> {
                             leading: const Icon(Icons.history, size: 20),
                             title: Text('${h['statusLabel'] ?? h['status']}'),
                             subtitle: Text(
-                              '${h['changedByName'] ?? ''} ${h['note'] ?? ''}'.trim(),
+                              '${h['changedByName'] ?? ''} ${h['note'] ?? ''}'
+                                  .trim(),
                             ),
                           ),
                       ],

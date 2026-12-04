@@ -9,6 +9,7 @@ import '../models/payment_model.dart';
 import '../models/update_payment_status_request_model.dart';
 import '../models/vnpay_create_payment_request_model.dart';
 import '../models/vnpay_create_payment_response_model.dart';
+import '../models/vnpay_return_response_model.dart';
 
 class PaymentService {
   PaymentService({DioClient? dioClient, Dio? dio})
@@ -38,6 +39,28 @@ class PaymentService {
         data: request.toJson(),
       ),
     );
+  }
+
+  Future<VnPayReturnResponseModel> verifyVnPayReturn(
+    Map<String, String> queryParameters,
+  ) async {
+    try {
+      final response = await _dioClient.get<dynamic>(
+        ApiConstants.vnpayVerifyReturn,
+        queryParameters: queryParameters,
+      );
+      final apiResponse = _parseApiResponse<VnPayReturnResponseModel>(
+        response.data,
+        (json) => VnPayReturnResponseModel.fromJson(_asJsonObject(json)),
+      );
+      return await _requireData(apiResponse);
+    } on DioException catch (error) {
+      throw _toApiException(error);
+    } on ApiException {
+      rethrow;
+    } catch (_) {
+      throw const ApiException(_defaultErrorMessage);
+    }
   }
 
   Future<PaymentModel> updatePaymentStatus(

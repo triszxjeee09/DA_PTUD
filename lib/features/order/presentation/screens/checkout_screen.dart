@@ -16,6 +16,7 @@ import '../../../payment/providers/payment_provider.dart';
 import '../../../prescription/data/models/prescription_model.dart';
 import '../../../voucher/data/models/apply_voucher_response_model.dart';
 import '../../data/models/create_order_request_model.dart';
+import '../../data/models/order_detail_model.dart';
 import '../../providers/order_provider.dart';
 
 class CheckoutScreen extends StatefulWidget {
@@ -162,7 +163,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 
   Future<void> _placeOrder() async {
-    final cart = context.read<CartProvider>().cart;
+    final cartProvider = context.read<CartProvider>();
+    if (cartProvider.isLoading) {
+      return;
+    }
+
+    final cart = cartProvider.cart;
     final selectedAddress = context.read<UserAddressProvider>().selectedAddress;
     final hasPrescriptionProduct = cart?.hasPrescriptionProduct ?? false;
 
@@ -188,6 +194,16 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
 
     if (hasPrescriptionProduct && _selectedPrescription?.status != 'APPROVED') {
       _showSnackBar('Đơn thuốc của bạn chưa được dược sĩ duyệt');
+      return;
+    }
+
+    final payableAmount =
+        (cart.totalAmount -
+                (_appliedVoucher?.discountAmount ?? 0) +
+                _shippingFee)
+            .round();
+    if (_selectedPayment.value == 'VNPAY' && payableAmount < 5000) {
+      _showSnackBar('VNPay hỗ trợ thanh toán đơn hàng từ 5.000đ');
       return;
     }
 
@@ -247,7 +263,8 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       }
 
       if (!createdPayment) {
-        _showSnackBar(
+        _openVnPayOrderResult(
+          order,
           paymentProvider.errorMessage ?? 'Không thể tạo thanh toán VNPay',
         );
         return;
@@ -256,7 +273,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       final vnPayPayment = paymentProvider.vnPayPayment;
       final paymentUrl = vnPayPayment?.paymentUrl.trim() ?? '';
       if (paymentUrl.isEmpty) {
-        _showSnackBar('Không tìm thấy đường dẫn thanh toán VNPay');
+        _openVnPayOrderResult(
+          order,
+          'Không tìm thấy đường dẫn thanh toán VNPay',
+        );
         return;
       }
 
@@ -309,6 +329,21 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     Navigator.of(
       context,
     ).pushReplacementNamed(AppRoutes.orderSuccess, arguments: {'order': order});
+  }
+
+  void _openVnPayOrderResult(OrderDetailModel order, String error) {
+    Navigator.of(context).pushReplacementNamed(
+      AppRoutes.paymentResult,
+      arguments: {
+        'success': false,
+        'orderId': order.id,
+        'orderCode': order.orderCode,
+        'paymentMethod': 'VNPAY',
+        'amount': order.finalAmount,
+        'message':
+            'Đơn hàng đã được tạo nhưng chưa khởi tạo được VNPay: $error. Bạn có thể thử lại trong chi tiết đơn hàng.',
+      },
+    );
   }
 
   Future<bool> _confirmOrderWithoutEmail() async {
@@ -382,15 +417,39 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         .toDouble();
     final hasPrescriptionProduct = cart?.hasPrescriptionProduct ?? false;
     final isLoading =
-        (cartProvider.isLoading && cart == null) ||
+        cartProvider.isLoading ||
         (addressProvider.isLoading && selectedAddress == null);
     final isProcessingOrder =
-        orderProvider.isCreating || paymentProvider.isCreatingVnPayPayment;
+        isLoading ||
+        orderProvider.isCreating ||
+        paymentProvider.isCreatingVnPayPayment;
+    final canSubmitOrder = cart != null && cart.items.isNotEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F7FF),
       appBar: AppBar(title: const Text('Xác nhận đơn hàng')),
-      body: isLoading
+      body: cartProvider.errorMessage != null && cart == null && !isLoading
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      cartProvider.errorMessage!,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: cartProvider.loadCart,
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: const Text('Tải lại giỏ hàng'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : isLoading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 130),
@@ -472,7 +531,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               const SizedBox(width: 14),
               Expanded(
                 child: ElevatedButton(
-                  onPressed: isProcessingOrder ? null : _placeOrder,
+                  onPressed: isProcessingOrder || !canSubmitOrder
+                      ? null
+                      : _placeOrder,
                   child: Text(isProcessingOrder ? 'Đang xử lý...' : 'Đặt hàng'),
                 ),
               ),

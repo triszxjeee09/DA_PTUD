@@ -303,17 +303,25 @@ class _VoucherToolbar extends StatelessWidget {
         const SizedBox(height: 12),
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: SegmentedButton<String>(
-            showSelectedIcon: false,
-            selected: {selectedFilter},
-            onSelectionChanged: isLoading
-                ? null
-                : (values) => onFilterChanged(values.first),
-            segments: const [
-              ButtonSegment(value: 'all', label: Text('Tất cả')),
-              ButtonSegment(value: 'active', label: Text('Đang hoạt động')),
-              ButtonSegment(value: 'inactive', label: Text('Ngừng hoạt động')),
-            ],
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width,
+            ),
+            child: SegmentedButton<String>(
+              showSelectedIcon: false,
+              selected: {selectedFilter},
+              onSelectionChanged: isLoading
+                  ? null
+                  : (values) => onFilterChanged(values.first),
+              segments: const [
+                ButtonSegment(value: 'all', label: Text('Tất cả')),
+                ButtonSegment(value: 'active', label: Text('Đang hoạt động')),
+                ButtonSegment(
+                  value: 'inactive',
+                  label: Text('Ngừng hoạt động'),
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),

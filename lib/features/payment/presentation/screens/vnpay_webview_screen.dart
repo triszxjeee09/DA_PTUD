@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../app/routes.dart';
 import '../../../../app/theme.dart';
+import '../../providers/payment_provider.dart';
 
 class VnPayWebViewScreen extends StatefulWidget {
   const VnPayWebViewScreen({
@@ -85,34 +87,54 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
   }
 
   void _handleReturnUrl(String url) {
-    if (_handledReturnUrl || !url.contains('/api/v1/payments/vnpay-return')) {
+    final uri = Uri.tryParse(url);
+    if (_handledReturnUrl ||
+        uri == null ||
+        !uri.path.endsWith('/payments/vnpay-return')) {
       return;
     }
 
     _handledReturnUrl = true;
-    final uri = Uri.tryParse(url);
-    final queryParams = uri?.queryParameters ?? const <String, String>{};
-    final success =
-        queryParams['vnp_ResponseCode'] == '00' &&
-        queryParams['vnp_TransactionStatus'] == '00';
+    _verifyReturn(uri.queryParameters);
+  }
 
-    Future<void>.delayed(const Duration(milliseconds: 500), () {
-      if (!mounted) {
-        return;
-      }
+  Future<void> _verifyReturn(Map<String, String> queryParameters) async {
+    final paymentProvider = context.read<PaymentProvider>();
+    final result = await paymentProvider.verifyVnPayReturn(queryParameters);
+    if (!mounted) {
+      return;
+    }
 
-      Navigator.of(context).pushReplacementNamed(
-        AppRoutes.paymentResult,
-        arguments: {
-          'success': success,
-          'orderId': widget.orderId,
-          'orderCode': widget.orderCode,
-          'message': success
-              ? 'Thanh toán VNPay thành công'
-              : 'Thanh toán VNPay thất bại hoặc đã bị hủy',
-        },
-      );
-    });
+    final success = result?.success ?? false;
+    Navigator.of(context).pushReplacementNamed(
+      AppRoutes.paymentResult,
+      arguments: {
+        'success': success,
+        'orderId': result?.orderId ?? widget.orderId,
+        'orderCode': result?.orderCode ?? widget.orderCode,
+        'paymentMethod': 'VNPAY',
+        'amount': result?.amount,
+        'transactionCode': result?.transactionNo,
+        'message':
+            result?.message ??
+            paymentProvider.errorMessage ??
+            'Không thể xác minh kết quả thanh toán VNPay. Hãy kiểm tra lại đơn hàng.',
+      },
+    );
+  }
+
+  void _closePayment() {
+    Navigator.of(context).pushReplacementNamed(
+      AppRoutes.paymentResult,
+      arguments: {
+        'success': false,
+        'orderId': widget.orderId,
+        'orderCode': widget.orderCode,
+        'paymentMethod': 'VNPAY',
+        'message':
+            'Bạn đã đóng trang VNPay. Đơn hàng vẫn chờ thanh toán; có thể thử lại trong chi tiết đơn hàng.',
+      },
+    );
   }
 
   @override
@@ -126,13 +148,15 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
         leading: IconButton(
           icon: const Icon(Icons.close),
           tooltip: 'Đóng',
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: _closePayment,
         ),
       ),
       body: Stack(
         children: [
           if (_hasError || controller == null)
-            const _PaymentPageError()
+            _PaymentPageError(
+              onRetry: controller == null ? null : () => controller.reload(),
+            )
           else
             WebViewWidget(controller: controller),
           if (_isLoading && !_hasError)
@@ -147,21 +171,36 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
 }
 
 class _PaymentPageError extends StatelessWidget {
-  const _PaymentPageError();
+  const _PaymentPageError({this.onRetry});
+
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Padding(
-        padding: EdgeInsets.all(24),
-        child: Text(
-          'Không thể tải trang thanh toán',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-          ),
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Không thể tải trang thanh toán',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppTheme.textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            if (onRetry != null) ...[
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const Text('Thử tải lại'),
+              ),
+            ],
+          ],
         ),
       ),
     );

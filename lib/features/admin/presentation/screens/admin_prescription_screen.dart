@@ -35,7 +35,10 @@ class _AdminPrescriptionScreenState extends State<AdminPrescriptionScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      if (!(context.read<AuthProvider>().currentUser?.isAdmin ?? false)) {
+      final user = context.read<AuthProvider>().currentUser;
+      final canReviewPrescriptions =
+          (user?.isAdmin ?? false) || (user?.isPharmacist ?? false);
+      if (!canReviewPrescriptions) {
         Navigator.of(
           context,
         ).pushNamedAndRemoveUntil(AppRoutes.main, (route) => false);
@@ -154,10 +157,12 @@ class _AdminPrescriptionScreenState extends State<AdminPrescriptionScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isAdmin = context.select<AuthProvider, bool>(
-      (provider) => provider.currentUser?.isAdmin ?? false,
+    final canReviewPrescriptions = context.select<AuthProvider, bool>(
+      (provider) =>
+          (provider.currentUser?.isAdmin ?? false) ||
+          (provider.currentUser?.isPharmacist ?? false),
     );
-    if (!isAdmin) return const _NoPermissionView();
+    if (!canReviewPrescriptions) return const _NoPermissionView();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Quản lý đơn thuốc')),

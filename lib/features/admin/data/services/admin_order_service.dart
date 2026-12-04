@@ -58,6 +58,13 @@ class AdminOrderService {
         data: {'status': status},
       );
       _throwIfError(response.data);
+      final data = _asJsonObject(_asJsonObject(response.data)['data']);
+      if (data['id']?.toString() != id ||
+          data['orderStatus']?.toString() != status) {
+        throw const ApiException(
+          'Máy chủ trả về đơn hàng khác với đơn đang cập nhật.',
+        );
+      }
     } on DioException catch (error) {
       throw _toApiException(error);
     } on ApiException {

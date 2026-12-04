@@ -6,6 +6,7 @@ import '../data/models/payment_model.dart';
 import '../data/models/update_payment_status_request_model.dart';
 import '../data/models/vnpay_create_payment_request_model.dart';
 import '../data/models/vnpay_create_payment_response_model.dart';
+import '../data/models/vnpay_return_response_model.dart';
 import '../data/services/payment_service.dart';
 
 class PaymentProvider extends ChangeNotifier {
@@ -68,6 +69,19 @@ class PaymentProvider extends ChangeNotifier {
       return false;
     } finally {
       _setCreatingVnPayPayment(false);
+    }
+  }
+
+  Future<VnPayReturnResponseModel?> verifyVnPayReturn(
+    Map<String, String> queryParameters,
+  ) async {
+    try {
+      final result = await _paymentService.verifyVnPayReturn(queryParameters);
+      _errorMessage = null;
+      return result;
+    } catch (error) {
+      _errorMessage = _readErrorMessage(error);
+      return null;
     }
   }
 
