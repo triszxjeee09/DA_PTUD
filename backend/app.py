@@ -12,6 +12,7 @@ import smtplib
 import ssl
 import sqlite3
 from email.message import EmailMessage
+import sys
 from email import policy
 from email.parser import BytesParser
 from email.utils import formataddr
@@ -20,8 +21,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent
-import sys
 sys.path.insert(0, str(ROOT))
 import extras  # tính năng mở rộng: yêu thích, nhắc thuốc, chat, điểm thưởng...
 import vnpay
