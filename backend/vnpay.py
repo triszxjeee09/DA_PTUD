@@ -4,22 +4,42 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from urllib.parse import urlencode
 
 
 SANDBOX_PAY_URL = "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html"
+_LOCAL_SETTING = re.compile(r"^\s*\$env:(PHARMA_VNPAY_[A-Z0-9_]+)\s*=\s*(['\"])(.*?)\2\s*(?:#.*)?$")
 
 
 class VnPayError(ValueError):
     """Invalid or incomplete VNPay configuration/request."""
 
 
+def _setting(name: str, default: str = "") -> str:
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+
+    # run.ps1 normally imports this file; support direct `python app.py` too.
+    local_file = Path(__file__).with_name("local.settings.ps1")
+    try:
+        for line in local_file.read_text(encoding="utf-8-sig").splitlines():
+            match = _LOCAL_SETTING.match(line)
+            if match and match.group(1) == name:
+                return match.group(3).strip()
+    except OSError:
+        pass
+    return default
+
+
 def config() -> dict[str, str | bool]:
     port = os.environ.get("PORT", "8082")
     public_url = os.environ.get("PHARMA_PUBLIC_URL", "").strip().rstrip("/")
-    return_url = os.environ.get("PHARMA_VNPAY_RETURN_URL", "").strip()
+    return_url = _setting("PHARMA_VNPAY_RETURN_URL")
     if not return_url:
         # 10.0.2.2 is the host machine as seen by the Android Studio emulator.
         return_url = (
@@ -28,9 +48,9 @@ def config() -> dict[str, str | bool]:
             else f"http://10.0.2.2:{port}/api/v1/payments/vnpay-return"
         )
 
-    pay_url = os.environ.get("PHARMA_VNPAY_PAY_URL", SANDBOX_PAY_URL).strip()
-    tmn_code = os.environ.get("PHARMA_VNPAY_TMN_CODE", "").strip()
-    hash_secret = os.environ.get("PHARMA_VNPAY_HASH_SECRET", "").strip()
+    pay_url = _setting("PHARMA_VNPAY_PAY_URL", SANDBOX_PAY_URL)
+    tmn_code = _setting("PHARMA_VNPAY_TMN_CODE")
+    hash_secret = _setting("PHARMA_VNPAY_HASH_SECRET")
     return {
         "tmnCode": tmn_code,
         "hashSecret": hash_secret,

@@ -123,6 +123,21 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> resendConfirmationEmail(String orderId) async {
+    _setCreating(true);
+    try {
+      _selectedOrder = await _orderService.resendConfirmationEmail(orderId);
+      _errorMessage = null;
+      notifyListeners();
+      return _selectedOrder?.confirmationEmailStatus == 'SENT';
+    } catch (error) {
+      _errorMessage = _readErrorMessage(error);
+      return false;
+    } finally {
+      _setCreating(false);
+    }
+  }
+
   Future<void> loadStatusHistory(String orderId) async {
     _setLoading(true);
 

@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../../app/routes.dart';
@@ -27,6 +30,7 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
   bool _isLoading = true;
   bool _hasError = false;
   bool _handledReturnUrl = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -67,23 +71,122 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
             });
             _handleReturnUrl(url);
           },
-          onWebResourceError: (_) {
-            if (!mounted || _handledReturnUrl) {
+          onWebResourceError: (error) {
+            final failedUri = Uri.tryParse(error.url ?? '');
+            debugPrint(
+              '[VNPAY_WEBVIEW] mainFrame=${error.isForMainFrame} '
+              'code=${error.errorCode} description=${error.description} '
+              'resource=${failedUri?.host}${failedUri?.path}',
+            );
+            // Payment pages may fail to load optional images/analytics. Do not
+            // replace the whole checkout screen unless its main frame failed.
+            if (!mounted ||
+                _handledReturnUrl ||
+                error.isForMainFrame == false) {
               return;
             }
 
             setState(() {
               _isLoading = false;
               _hasError = true;
+              _loadError = error.description;
             });
           },
           onNavigationRequest: (request) {
-            _handleReturnUrl(request.url);
-            return NavigationDecision.navigate;
+            final uri = Uri.tryParse(request.url);
+            if (uri == null) {
+              return NavigationDecision.prevent;
+            }
+            if (uri.scheme == 'http' || uri.scheme == 'https') {
+              _handleReturnUrl(request.url);
+              return NavigationDecision.navigate;
+            }
+
+            // VNPay may hand off bank links using an Android intent or a
+            // bank-specific URI scheme. WebView cannot render those URLs.
+            unawaited(_openExternalPaymentLink(request.url));
+            return NavigationDecision.prevent;
           },
         ),
       )
       ..loadRequest(paymentUri);
+  }
+
+  Future<void> _openExternalPaymentLink(String url) async {
+    final parsed = Uri.tryParse(url);
+    if (parsed == null) {
+      _showExternalLinkMessage();
+      return;
+    }
+
+    Uri? appUri = parsed;
+    Uri? fallbackUri;
+    if (parsed.scheme == 'intent') {
+      final marker = url.indexOf('#Intent;');
+      if (marker >= 0) {
+        final target = url.substring('intent://'.length, marker);
+        final intentData = url.substring(marker + '#Intent;'.length);
+        final scheme = RegExp(
+          r'(?:^|;)scheme=([^;]+)',
+        ).firstMatch(intentData)?.group(1);
+        final fallback = RegExp(
+          r'(?:^|;)S\.browser_fallback_url=([^;]+)',
+        ).firstMatch(intentData)?.group(1);
+
+        if (scheme != null && target.isNotEmpty) {
+          appUri = Uri.tryParse('$scheme://$target');
+        } else {
+          appUri = null;
+        }
+        if (fallback != null) {
+          final decodedFallback = Uri.decodeComponent(fallback);
+          final candidate = Uri.tryParse(decodedFallback);
+          if (candidate != null &&
+              (candidate.scheme == 'http' || candidate.scheme == 'https')) {
+            fallbackUri = candidate;
+          }
+        }
+      } else {
+        appUri = null;
+      }
+    }
+
+    var opened = false;
+    if (appUri != null && appUri.scheme != 'http' && appUri.scheme != 'https') {
+      try {
+        opened = await launchUrl(appUri, mode: LaunchMode.externalApplication);
+      } catch (error) {
+        debugPrint('[VNPAY_WEBVIEW] external scheme launch failed: $error');
+      }
+    }
+
+    if (!opened && fallbackUri != null) {
+      try {
+        opened = await launchUrl(
+          fallbackUri,
+          mode: LaunchMode.externalApplication,
+        );
+      } catch (error) {
+        debugPrint('[VNPAY_WEBVIEW] fallback launch failed: $error');
+      }
+    }
+
+    if (!opened && mounted) {
+      _showExternalLinkMessage();
+    }
+  }
+
+  void _showExternalLinkMessage() {
+    if (!mounted) {
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Không mở được ứng dụng ngân hàng. Hãy quay lại VNPay và chọn phương thức khác.',
+        ),
+      ),
+    );
   }
 
   void _handleReturnUrl(String url) {
@@ -155,6 +258,7 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
         children: [
           if (_hasError || controller == null)
             _PaymentPageError(
+              message: _loadError,
               onRetry: controller == null ? null : () => controller.reload(),
             )
           else
@@ -171,8 +275,9 @@ class _VnPayWebViewScreenState extends State<VnPayWebViewScreen> {
 }
 
 class _PaymentPageError extends StatelessWidget {
-  const _PaymentPageError({this.onRetry});
+  const _PaymentPageError({this.message, this.onRetry});
 
+  final String? message;
   final VoidCallback? onRetry;
 
   @override
@@ -183,8 +288,10 @@ class _PaymentPageError extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Text(
-              'Không thể tải trang thanh toán',
+            Text(
+              message == null || message!.trim().isEmpty
+                  ? 'Không thể tải trang thanh toán'
+                  : 'Không thể tải trang thanh toán\n${message!.trim()}',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppTheme.textPrimary,

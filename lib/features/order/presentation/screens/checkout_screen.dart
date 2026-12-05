@@ -10,7 +10,12 @@ import '../../../account/data/models/user_address_model.dart';
 import '../../../account/providers/user_address_provider.dart';
 import '../../../auth/providers/auth_provider.dart';
 import '../../../cart/data/models/cart_item_model.dart';
+import '../../../cart/data/models/cart_model.dart';
 import '../../../cart/providers/cart_provider.dart';
+import '../../../inventory/data/models/inventory_model.dart';
+import '../../../inventory/data/services/inventory_service.dart';
+import '../../../pharmacy/data/models/pharmacy_model.dart';
+import '../../../pharmacy/providers/pharmacy_provider.dart';
 import '../../../payment/presentation/screens/momo_webview_screen.dart';
 import '../../../payment/providers/payment_provider.dart';
 import '../../../prescription/data/models/prescription_model.dart';
@@ -34,6 +39,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   PrescriptionModel? _selectedPrescription;
   ApplyVoucherResponseModel? _appliedVoucher;
   double? _voucherOrderAmount;
+  PharmacyModel? _selectedPharmacy;
 
   @override
   void initState() {
@@ -52,6 +58,24 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       if (addressProvider.addresses.isEmpty) {
         addressProvider.loadAddresses();
       }
+
+      final pharmacyProvider = context.read<PharmacyProvider>();
+      pharmacyProvider.loadPharmacies().then((_) {
+        if (!mounted || pharmacyProvider.pharmacies.isEmpty) return;
+        final active = pharmacyProvider.pharmacies
+            .where((pharmacy) => pharmacy.isActive)
+            .toList();
+        if (active.isEmpty) return;
+        final preferred = pharmacyProvider.selectedPharmacy;
+        final selected = preferred != null && preferred.isActive
+            ? preferred
+            : active.firstWhere(
+                (pharmacy) => pharmacy.id == 'pharmacy-quan-1',
+                orElse: () => active.first,
+              );
+        pharmacyProvider.selectPharmacy(selected);
+        setState(() => _selectedPharmacy = selected);
+      });
     });
   }
 
@@ -114,6 +138,121 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         _selectedPayment = selected;
       });
     }
+  }
+
+  Future<void> _selectPharmacy({CartModel? cart}) async {
+    final provider = context.read<PharmacyProvider>();
+    if (provider.pharmacies.isEmpty) {
+      await provider.loadPharmacies();
+    }
+    if (!mounted) return;
+
+    final pharmacies = provider.pharmacies
+        .where((pharmacy) => pharmacy.isActive)
+        .toList();
+    if (pharmacies.isEmpty) {
+      _showSnackBar(
+        provider.errorMessage ?? 'Không tìm thấy nhà thuốc đang hoạt động',
+      );
+      return;
+    }
+
+    final availabilityFuture = cart == null
+        ? Future<Map<String, List<String>?>>.value(const {})
+        : _checkPharmacyAvailability(cart, pharmacies);
+    final selected = await showModalBottomSheet<PharmacyModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) => SafeArea(
+        child: Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.78,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20, 12),
+                child: Text(
+                  'Chọn nhà thuốc',
+                  style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
+                ),
+              ),
+              Expanded(
+                child: FutureBuilder<Map<String, List<String>?>>(
+                  future: availabilityFuture,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final availability =
+                        snapshot.data ?? const <String, List<String>?>{};
+                    return ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      children: [
+                        for (final pharmacy in pharmacies)
+                          _PharmacyChoiceTile(
+                            pharmacy: pharmacy,
+                            selected: pharmacy.id == _selectedPharmacy?.id,
+                            unavailableProducts: availability[pharmacy.id],
+                            hasAvailabilityData: availability.containsKey(
+                              pharmacy.id,
+                            ),
+                            onTap: () => Navigator.of(context).pop(pharmacy),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (selected != null && mounted) {
+      provider.selectPharmacy(selected);
+      setState(() => _selectedPharmacy = selected);
+    }
+  }
+
+  Future<Map<String, List<String>?>> _checkPharmacyAvailability(
+    CartModel cart,
+    List<PharmacyModel> pharmacies,
+  ) async {
+    final service = InventoryService();
+    final checks = await Future.wait(
+      cart.items.map(
+        (item) async => MapEntry(
+          item.productId,
+          await service.getInventoryByProduct(item.productId),
+        ),
+      ),
+    );
+    final inventoryByProduct = Map<String, List<InventoryModel>>.fromEntries(
+      checks,
+    );
+    return {
+      for (final pharmacy in pharmacies)
+        pharmacy.id: cart.items
+            .where(
+              (item) =>
+                  (inventoryByProduct[item.productId] ?? const [])
+                      .where((inventory) => inventory.pharmacyId == pharmacy.id)
+                      .fold<int>(
+                        0,
+                        (sum, inventory) => sum + inventory.quantity,
+                      ) <
+                  item.quantity,
+            )
+            .map((item) => item.productName)
+            .toList(),
+    };
   }
 
   Future<void> _selectPrescription() async {
@@ -187,6 +326,12 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    if (_selectedPharmacy == null) {
+      _showSnackBar('Vui lòng chọn nhà thuốc nhận đơn');
+      await _selectPharmacy(cart: cart);
+      return;
+    }
+
     if (hasPrescriptionProduct && _selectedPrescription == null) {
       _showSnackBar('Vui lòng chọn đơn thuốc đã được duyệt');
       return;
@@ -222,6 +367,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final note = _noteController.text.trim();
     final request = CreateOrderRequestModel(
       addressId: selectedAddress.id,
+      pharmacyId: _selectedPharmacy?.id,
       prescriptionId: hasPrescriptionProduct ? _selectedPrescription?.id : null,
       voucherId: _appliedVoucher?.voucherId,
       paymentMethod: _selectedPayment.value,
@@ -244,7 +390,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     }
 
     if (!success) {
-      _showSnackBar(orderProvider.errorMessage ?? 'Không thể đặt hàng');
+      final message = orderProvider.errorMessage ?? 'Không thể đặt hàng';
+      _showSnackBar(message);
+      if (message.toLowerCase().contains('không đủ tồn kho')) {
+        await _selectPharmacy(cart: cart);
+      }
       return;
     }
 
@@ -469,6 +619,11 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                   onChange: _changeAddress,
                 ),
                 const SizedBox(height: 16),
+                _SelectedPharmacyCard(
+                  pharmacy: _selectedPharmacy,
+                  onChange: () => _selectPharmacy(cart: cart),
+                ),
+                const SizedBox(height: 16),
                 _ConfirmationEmailCard(email: userEmail),
                 const SizedBox(height: 16),
                 _ProductsCard(items: items),
@@ -545,6 +700,111 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   }
 }
 
+class _SelectedPharmacyCard extends StatelessWidget {
+  const _SelectedPharmacyCard({required this.pharmacy, required this.onChange});
+
+  final PharmacyModel? pharmacy;
+  final VoidCallback onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(
+              Icons.local_pharmacy_outlined,
+              color: AppTheme.primaryBlue,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Nhà thuốc nhận đơn',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    pharmacy?.name ?? 'Chưa chọn nhà thuốc',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  if (pharmacy?.fullAddress?.isNotEmpty == true) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      pharmacy!.fullAddress!,
+                      style: const TextStyle(color: AppTheme.textSecondary),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            TextButton(onPressed: onChange, child: const Text('Đổi')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PharmacyChoiceTile extends StatelessWidget {
+  const _PharmacyChoiceTile({
+    required this.pharmacy,
+    required this.selected,
+    required this.unavailableProducts,
+    required this.hasAvailabilityData,
+    required this.onTap,
+  });
+
+  final PharmacyModel pharmacy;
+  final bool selected;
+  final List<String>? unavailableProducts;
+  final bool hasAvailabilityData;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasStock =
+        hasAvailabilityData && (unavailableProducts?.isEmpty ?? false);
+    final stockLabel = !hasAvailabilityData
+        ? 'Chưa kiểm tra được tồn kho'
+        : hasStock
+        ? 'Đủ hàng trong giỏ'
+        : 'Thiếu: ${unavailableProducts!.join(', ')}';
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        onTap: hasAvailabilityData && !hasStock ? null : onTap,
+        leading: Icon(
+          selected ? Icons.radio_button_checked : Icons.radio_button_off,
+          color: selected ? AppTheme.primaryBlue : AppTheme.textSecondary,
+        ),
+        title: Text(
+          pharmacy.name,
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (pharmacy.fullAddress?.isNotEmpty == true)
+              Text(pharmacy.fullAddress!),
+            const SizedBox(height: 4),
+            Text(
+              stockLabel,
+              style: TextStyle(
+                color: hasStock ? AppTheme.success : AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ConfirmationEmailCard extends StatelessWidget {
   const _ConfirmationEmailCard({required this.email});
 
@@ -585,7 +845,7 @@ class _ConfirmationEmailCard extends StatelessWidget {
                   const SizedBox(height: 8),
                   Text(
                     hasEmail
-                        ? 'Email xác nhận đơn hàng sẽ được gửi tới: $normalizedEmail'
+                        ? 'Email nhận xác nhận: $normalizedEmail. Thư sẽ được gửi sau khi tạo đơn nếu SMTP backend đã cấu hình.'
                         : 'Tài khoản của bạn chưa có email. Vui lòng cập nhật email để nhận xác nhận đơn hàng.',
                     style: const TextStyle(
                       color: AppTheme.textSecondary,
