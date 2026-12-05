@@ -26,9 +26,9 @@ Giữ Terminal này mở. Mở `http://localhost:8082/api/v1/health`; nếu th�
 1. Trong Android Studio, mở **Tools → Device Manager** và khởi động máy ảo Android. Nếu chưa có máy ảo, tạo một thiết bị mới và cài system image Android.
 2. Chờ Android Studio hoàn tất Gradle Sync.
 3. Chọn máy ảo ở thanh thiết bị phía trên.
-4. Chọn cấu hình chạy `main.dart` rồi nhấn nút **Run **.
+4. Chọn cấu hình chạy `main.dart` rồi nhấn nút **Run**.
 
-Máy ảo Android đã được cấu hình gọi backend qua `10.0.2.2:8082`. Để chạy lại sau khi sửa code, nhấn **Hot Reload ** hoặc **Hot Restart ⟳** trên thanh công cụ.
+Máy ảo Android đã được cấu hình gọi backend qua `10.0.2.2:8082`. Để chạy lại sau khi sửa code, nhấn **Hot Reload** hoặc **Hot Restart** trên thanh công cụ.
 
 ### Tài khoản demo
 
