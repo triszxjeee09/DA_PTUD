@@ -1,49 +1,52 @@
-# An Tâm Pharma — Flutter
+# Chạy đồ án An Tâm Pharma bằng Android Studio
 
-Đồ án ứng dụng nhà thuốc viết bằng Flutter. Mã nguồn được phục hồi từ `Da_LTTD.zip`. Backend lưu dữ liệu demo bền vững trong SQLite; app Android cũng lưu catalog vào SQLite trên thiết bị để xem lại khi mất mạng.
+## 1. Mở project
 
-## Chạy backend
+Mở Android Studio và chọn **Open**, sau đó chọn thư mục gốc `Da_LTTD` có chứa file `pubspec.yaml` (không chọn riêng thư mục `android`). Nếu Android Studio hỏi SDK, chọn Android SDK đã cài trên máy. Cài plugin **Flutter** và **Dart** nếu Android Studio yêu cầu.
 
-Yêu cầu Python 3.10 trở lên (không cần cài thư viện ngoài):
+Mở Terminal tại thư mục gốc và tải các package:
 
 ```powershell
-cd backend
-python app.py
+flutter pub get
 ```
 
-API chạy tại `http://localhost:8082/api/v1`; kiểm tra `http://localhost:8082/api/v1/health`. CSDL được tạo tại `backend/data/an_tam_pharma.sqlite3`.
+## 2. Khởi động backend
 
-Tài khoản mẫu (mật khẩu chung `12345678`):
+Backend cần chạy để ứng dụng tải dữ liệu và đăng nhập. Trong Terminal của Android Studio, chạy:
 
-| Vai trò | Email | Username |
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\backend\run.ps1
+```
+
+Giữ Terminal này mở. Mở `http://localhost:8082/api/v1/health`; nếu thấy trạng thái `UP` là backend đã sẵn sàng. Nếu cổng 8082 đang được dùng, dừng backend cũ bằng **Ctrl+C** rồi khởi động lại. Không chạy đồng thời `run.ps1` và `python app.py`.
+
+## 3. Chạy ứng dụng Android
+
+1. Trong Android Studio, mở **Tools → Device Manager** và khởi động máy ảo Android. Nếu chưa có máy ảo, tạo một thiết bị mới và cài system image Android.
+2. Chờ Android Studio hoàn tất Gradle Sync.
+3. Chọn máy ảo ở thanh thiết bị phía trên.
+4. Chọn cấu hình chạy `main.dart` rồi nhấn nút **Run ▶**.
+
+Máy ảo Android đã được cấu hình gọi backend qua `10.0.2.2:8082`. Để chạy lại sau khi sửa code, nhấn **Hot Reload ⚡** hoặc **Hot Restart ⟳** trên thanh công cụ.
+
+### Tài khoản demo
+
+Mật khẩu chung: `12345678`.
+
+| Vai trò | Email | Tên đăng nhập |
 | --- | --- | --- |
-| Admin | `ductri@antam.local` | `ductri` |
+| Quản trị viên | `ductri@antam.local` | `ductri` |
 | Dược sĩ | `ngoctien@antam.local` | `ngoctien` |
 | Khách hàng | `khachhang@antam.local` | `khachhang` |
 
-Đây là dữ liệu demo local; đổi mật khẩu trước khi dùng ở môi trường thật.
+### Nếu PowerShell không cho chạy `run.ps1`
 
-## Chạy Flutter trong Android Studio
-
-1. Cài Flutter SDK và Android SDK, mở thư mục gốc `Da_LTTD` trong Android Studio. Android application ID là `vn.antam.pharma`.
-2. Chạy `flutter pub get` trong Terminal của Android Studio.
-3. Khởi động backend trước, sau đó chạy app trên emulator. Emulator Android mặc định gọi API qua `10.0.2.2:8082`.
-4. Với điện thoại thật, dùng IP LAN máy tính: `flutter run --dart-define=API_BASE_URL=http://<IP-may-tinh>:8082/api/v1`.
-
-Đăng nhập bằng email, username hoặc số điện thoại. Google Sign-In đã được gỡ khỏi ứng dụng vì backend đồ án chưa hỗ trợ OAuth.
-
-## Firebase và tích hợp ngoài
-
-Ứng dụng khởi động bình thường khi chưa có Firebase. FCM push thật cần Firebase project, `google-services.json` và service account cho backend; xem `docs/FIREBASE_SETUP.md`. Backend hiện hỗ trợ tải ảnh lên thư mục `backend/uploads` (giới hạn 15 MB, JPG/PNG/WEBP/PDF), OTP đặt lại mật khẩu demo trả mã `123456` trực tiếp trong response, thông báo trong ứng dụng/FCM tùy cấu hình và thanh toán COD. Email/OTP gửi thật và VNPay chưa được cấu hình; VNPay trả lỗi rõ ràng thay vì giả lập giao dịch thành công.
-
-## Kiểm thử
-
-`docs/LOCAL_RUN_AND_TEST_STATUS.md` ghi rõ các kiểm tra chạy được và giới hạn môi trường. Backend có test smoke độc lập trong `backend/test_api.py`:
+Chạy lệnh dưới đây trong đúng Terminal đang dùng, sau đó chạy lại script:
 
 ```powershell
-python backend/test_api.py
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+.\backend\run.ps1
 ```
 
-## Tính năng bổ sung
-
-Xem [docs/TINH_NANG_BO_SUNG.md](docs/TINH_NANG_BO_SUNG.md) để biết các chức năng đã bổ sung (SQLite offline, FCM, chat dược sĩ, nhắc thuốc, hồ sơ sức khỏe, điểm thưởng...).
+Lệnh này chỉ áp dụng cho phiên Terminal hiện tại.
