@@ -1,4 +1,4 @@
-# Chạy đồ án An Tâm Pharma bằng Android Studio
+#An Tâm Pharma
 
 ## 1. Mở project
 
