@@ -1,4 +1,4 @@
-##An Tâm Pharma
+# An Tâm Pharma
 
 ## 1. Mở project
 
@@ -48,5 +48,3 @@ Chạy lệnh dưới đây trong đúng Terminal đang dùng, sau đó chạy l
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 .\backend\run.ps1
 ```
-
-Lệnh này chỉ áp dụng cho phiên Terminal hiện tại.
