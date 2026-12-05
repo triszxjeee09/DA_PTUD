@@ -8,10 +8,14 @@ import mimetypes
 import os
 import re
 import secrets
+import smtplib
+import ssl
 import sqlite3
+from email.message import EmailMessage
 import sys
 from email import policy
 from email.parser import BytesParser
+from email.utils import formataddr
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -28,7 +32,7 @@ DB_PATH = Path(os.environ.get("PHARMA_DB", ROOT / "data" / "an_tam_pharma.sqlite
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR = Path(os.environ.get("PHARMA_UPLOADS", ROOT / "uploads"))
 ALLOWED_UPLOAD_EXT = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
-BUILD_VERSION = "2026-12-04-r11"  # tăng số này mỗi lần sửa backend để biết đang chạy bản nào
+BUILD_VERSION = "2026-12-05-r13"  # tăng số này mỗi lần sửa backend để biết đang chạy bản nào
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 NOW = lambda: datetime.now(timezone.utc).isoformat()
 FCM = None
@@ -74,6 +78,98 @@ def send_fcm(tokens, title, content, data=None):
         except Exception:
             failures += len(batch)
     return {"configured": True, "sentCount": sent, "failureCount": failures}
+
+
+def send_order_confirmation_email(order, recipient_email, recipient_name=None):
+    """Send an order receipt if SMTP is configured; never fail order creation."""
+    host = os.environ.get("PHARMA_SMTP_HOST", "").strip()
+    username = os.environ.get("PHARMA_SMTP_USERNAME", "").strip()
+    password = os.environ.get("PHARMA_SMTP_PASSWORD", "").strip()
+    recipient = str(recipient_email or "").strip()
+    if not recipient:
+        return {"status": "NO_RECIPIENT", "message": "Tài khoản chưa có email nhận."}
+    if not host or not username or not password:
+        return {"status": "NOT_CONFIGURED", "message": "Backend chưa cấu hình SMTP để gửi email."}
+
+    security = os.environ.get("PHARMA_SMTP_SECURITY", "ssl").strip().lower()
+    if security not in {"ssl", "starttls"}:
+        return {"status": "FAILED", "message": "Cấu hình bảo mật SMTP không hợp lệ; chọn ssl hoặc starttls."}
+    try:
+        port = int(os.environ.get("PHARMA_SMTP_PORT", "465" if security == "ssl" else "587"))
+    except ValueError:
+        return {"status": "FAILED", "message": "Cổng SMTP không hợp lệ."}
+    sender = os.environ.get("PHARMA_SMTP_FROM_EMAIL", username).strip()
+    sender_name = os.environ.get("PHARMA_SMTP_FROM_NAME", "An Tâm Pharma").strip()
+    order_code = str(order.get("orderCode", ""))
+    customer_name = str(recipient_name or order.get("customerName") or "bạn")
+    money = lambda value: f"{float(value or 0):,.0f}đ".replace(",", ".")
+    items = order.get("items", [])
+    text_lines = [
+        f"Xin chào {customer_name},", "", "An Tâm Pharma đã nhận đơn hàng của bạn.",
+        f"Mã đơn hàng: {order_code}", f"Nhà thuốc: {order.get('pharmacyName', '')}",
+        f"Người nhận: {order.get('receiverName', '')} - {order.get('receiverPhone', '')}",
+        f"Địa chỉ: {order.get('shippingAddress', '')}", "", "Sản phẩm:",
+    ]
+    for item in items:
+        text_lines.append(
+            f"- {item.get('productName', 'Sản phẩm')} x{item.get('quantity', 0)}: {money(item.get('totalPrice'))}"
+        )
+    text_lines.extend([
+        "", f"Tạm tính: {money(order.get('totalAmount'))}",
+        f"Giảm giá: {money(order.get('discountAmount'))}",
+        f"Tổng thanh toán: {money(order.get('finalAmount'))}",
+        f"Phương thức thanh toán: {order.get('paymentMethod', '')}",
+        "", "Bạn có thể xem trạng thái đơn hàng trong ứng dụng An Tâm Pharma.",
+        "Trân trọng,", "An Tâm Pharma",
+    ])
+    message = EmailMessage()
+    message["Subject"] = f"Xác nhận đơn hàng {order_code} | An Tâm Pharma"
+    message["From"] = formataddr((sender_name, sender))
+    message["To"] = recipient
+    message.set_content("\n".join(text_lines))
+    try:
+        import html
+        rows = "".join(
+            "<tr><td style='padding:8px;border-bottom:1px solid #eee'>"
+            f"{html.escape(str(item.get('productName', 'Sản phẩm')))} × {int(item.get('quantity', 0))}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #eee;text-align:right'>{money(item.get('totalPrice'))}</td></tr>"
+            for item in items
+        )
+        html_body = (
+            "<div style='font:15px Arial,sans-serif;color:#172033;max-width:620px;margin:auto'>"
+            "<h2 style='color:#1976d2'>An Tâm Pharma</h2>"
+            f"<p>Xin chào {html.escape(customer_name)}, đơn hàng của bạn đã được tiếp nhận.</p>"
+            f"<p><b>Mã đơn:</b> {html.escape(order_code)}<br>"
+            f"<b>Nhà thuốc:</b> {html.escape(str(order.get('pharmacyName', '')))}<br>"
+            f"<b>Người nhận:</b> {html.escape(str(order.get('receiverName', '')))} - {html.escape(str(order.get('receiverPhone', '')))}<br>"
+            f"<b>Địa chỉ:</b> {html.escape(str(order.get('shippingAddress', '')))}</p>"
+            f"<table style='width:100%;border-collapse:collapse'>{rows}</table>"
+            f"<p>Tạm tính: {money(order.get('totalAmount'))}<br>"
+            f"Giảm giá: {money(order.get('discountAmount'))}<br>"
+            f"<b>Tổng thanh toán: {money(order.get('finalAmount'))}</b><br>"
+            f"Phương thức: {html.escape(str(order.get('paymentMethod', '')))}</p>"
+            "<p>Bạn có thể xem trạng thái đơn hàng trong ứng dụng An Tâm Pharma.</p>"
+            "</div>"
+        )
+        message.add_alternative(html_body, subtype="html")
+        timeout = float(os.environ.get("PHARMA_SMTP_TIMEOUT", "15"))
+        if security == "ssl":
+            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl.create_default_context()) as client:
+                client.login(username, password)
+                client.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=timeout) as client:
+                client.ehlo()
+                if security == "starttls":
+                    client.starttls(context=ssl.create_default_context())
+                    client.ehlo()
+                client.login(username, password)
+                client.send_message(message)
+        print(f"Order confirmation email sent: {order_code}", flush=True)
+        return {"status": "SENT", "message": f"Đã gửi email xác nhận tới {recipient}.", "sentAt": NOW()}
+    except Exception as error:
+        print(f"Order confirmation email failed ({order_code}): {type(error).__name__}", flush=True)
+        return {"status": "FAILED", "message": "Không gửi được email. Kiểm tra cấu hình SMTP rồi thử gửi lại."}
 
 
 def connect():
@@ -412,7 +508,7 @@ class Handler(BaseHTTPRequestHandler):
         with connect() as db:
             self._db = db
             user = self.user(db)
-            if path == "/health": return self.send_json(api({"status":"UP","database":"SQLite","file":str(DB_PATH),"version":BUILD_VERSION,"source":str(Path(__file__).resolve()),"momoSandbox":extras.momo.config()["isSandbox"],"vnpayEnabled":vnpay.config()["enabled"],"bankAccountIsSample":extras.bank_info()["accountNo"]=="0123456789"}))
+            if path == "/health": return self.send_json(api({"status":"UP","database":"SQLite","file":str(DB_PATH),"version":BUILD_VERSION,"source":str(Path(__file__).resolve()),"momoSandbox":extras.momo.config()["isSandbox"],"vnpayEnabled":vnpay.config()["enabled"],"emailEnabled":all(os.environ.get(key, "").strip() for key in ("PHARMA_SMTP_HOST", "PHARMA_SMTP_USERNAME", "PHARMA_SMTP_PASSWORD")),"bankAccountIsSample":extras.bank_info()["accountNo"]=="0123456789"}))
             if path == "/auth/login" and method == "POST":
                 key = str(data.get("username", data.get("email", ""))).strip().lower()
                 u = db.execute("SELECT * FROM users WHERE lower(username)=? OR lower(email)=? OR phone=?", (key,key,key)).fetchone()
@@ -998,6 +1094,13 @@ class Handler(BaseHTTPRequestHandler):
                         stock["quantity"]-=quantity; stock["updatedAt"]=NOW(); db.execute("UPDATE records SET payload=?,createdAt=? WHERE kind='inventory' AND id=?",(json.dumps(stock,ensure_ascii=False),NOW(),stock_id))
                     if voucher: db.execute("UPDATE records SET payload=? WHERE kind='vouchers' AND id=?",(json.dumps(voucher,ensure_ascii=False),voucher["id"]))
                     db.execute("DELETE FROM records WHERE kind='cart' AND ownerId=?",(user["id"],))
+                    # Commit the order first so a mail server timeout cannot roll back a valid order.
+                    db.commit()
+                    email_result = send_order_confirmation_email(payload, user.get("email"), user.get("fullName"))
+                    payload["confirmationEmailStatus"] = email_result["status"]
+                    payload["confirmationEmailMessage"] = email_result["message"]
+                    payload["confirmationEmailSentAt"] = email_result.get("sentAt")
+                    db.execute("UPDATE records SET payload=? WHERE kind='orders' AND id=?",(json.dumps(payload,ensure_ascii=False),rid))
                     return self.send_json(api(payload),201)
                 if path in ("/orders/my-orders","/orders/admin") and method=="GET":
                     if path=="/orders/my-orders" and not user: return self.send_json(api(None,"Vui lòng đăng nhập",401),401)
@@ -1030,6 +1133,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not row: return self.send_json(api(None,"Không tìm thấy đơn hàng",404),404)
                 order=json.loads(row["payload"])
                 if not user or (row["ownerId"]!=user["id"] and "ADMIN" not in user["roles"]): return self.send_json(api(None,"Không tìm thấy đơn hàng",404),404)
+                if len(parts)==3 and parts[2]=="confirmation-email" and method=="POST":
+                    customer=db.execute("SELECT email,fullName FROM users WHERE id=?",(row["ownerId"],)).fetchone()
+                    email_result=send_order_confirmation_email(order,customer["email"] if customer else None,customer["fullName"] if customer else None)
+                    order["confirmationEmailStatus"]=email_result["status"]
+                    order["confirmationEmailMessage"]=email_result["message"]
+                    order["confirmationEmailSentAt"]=email_result.get("sentAt")
+                    db.execute("UPDATE records SET payload=? WHERE kind='orders' AND id=?",(json.dumps(order,ensure_ascii=False),oid))
+                    return self.send_json(api(order, email_result["message"]))
                 if len(parts)==3 and parts[2]=="status-history" and method=="GET": return self.send_json(api(order.get("statusHistories",[])))
                 if len(parts)==3 and parts[2]=="cancel" and method=="PUT":
                     if order["orderStatus"] not in ("PENDING","CONFIRMED"): return self.send_json(api(None,"Đơn hàng đã được xử lý, không thể hủy",409),409)

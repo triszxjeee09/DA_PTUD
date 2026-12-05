@@ -29,6 +29,9 @@ class OrderDetailModel extends OrderModel {
     super.items,
     super.createdAt,
     super.updatedAt,
+    super.confirmationEmailStatus,
+    super.confirmationEmailMessage,
+    super.confirmationEmailSentAt,
     this.statusHistories = const [],
   });
 
@@ -61,6 +64,13 @@ class OrderDetailModel extends OrderModel {
       items: _readItems(json['items']),
       createdAt: _readDateTime(json['createdAt']),
       updatedAt: _readDateTime(json['updatedAt']),
+      confirmationEmailStatus: _readNullableString(
+        json['confirmationEmailStatus'],
+      ),
+      confirmationEmailMessage: _readNullableString(
+        json['confirmationEmailMessage'],
+      ),
+      confirmationEmailSentAt: _readDateTime(json['confirmationEmailSentAt']),
       statusHistories: _readStatusHistories(json['statusHistories']),
     );
   }

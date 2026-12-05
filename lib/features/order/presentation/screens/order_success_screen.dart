@@ -6,6 +6,7 @@ import '../../../../app/theme.dart';
 import '../../../../core/utils/currency_formatter.dart';
 import '../../../auth/providers/auth_provider.dart';
 import '../../data/models/order_detail_model.dart';
+import '../../providers/order_provider.dart';
 
 class OrderSuccessScreen extends StatelessWidget {
   const OrderSuccessScreen({super.key, this.order, this.orderId});
@@ -68,7 +69,7 @@ class OrderSuccessScreen extends StatelessWidget {
                       const SizedBox(height: 28),
                       _OrderInfoCard(order: order),
                       const SizedBox(height: 16),
-                      _ConfirmationEmailCard(email: userEmail),
+                      _ConfirmationEmailCard(order: order, email: userEmail),
                       if (hasPrescriptionOrder) ...[
                         const SizedBox(height: 16),
                         const _PrescriptionOrderWarning(),
@@ -106,14 +107,22 @@ class OrderSuccessScreen extends StatelessWidget {
 }
 
 class _ConfirmationEmailCard extends StatelessWidget {
-  const _ConfirmationEmailCard({required this.email});
+  const _ConfirmationEmailCard({required this.order, required this.email});
 
+  final OrderDetailModel? order;
   final String? email;
 
   @override
   Widget build(BuildContext context) {
+    final provider = context.watch<OrderProvider>();
+    final latestOrder = provider.selectedOrder?.id == order?.id
+        ? provider.selectedOrder
+        : order;
     final normalizedEmail = email?.trim();
     final hasEmail = normalizedEmail != null && normalizedEmail.isNotEmpty;
+    final emailStatus = latestOrder?.confirmationEmailStatus;
+    final isSent = emailStatus == 'SENT';
+    final statusMessage = latestOrder?.confirmationEmailMessage;
 
     return Card(
       child: Padding(
@@ -144,9 +153,12 @@ class _ConfirmationEmailCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    hasEmail
-                        ? 'Thông tin đơn hàng đã được gửi tới email $normalizedEmail. Vui lòng kiểm tra hộp thư đến hoặc thư rác.'
-                        : 'Tài khoản của bạn chưa có email nên hệ thống chưa thể gửi email xác nhận đơn hàng.',
+                    !hasEmail
+                        ? 'Tài khoản của bạn chưa có email nhận. Cập nhật email trong hồ sơ rồi gửi lại xác nhận.'
+                        : isSent
+                        ? 'Đã gửi email xác nhận tới $normalizedEmail. Hãy kiểm tra cả thư rác nếu chưa thấy.'
+                        : statusMessage ??
+                              'Chưa gửi được email xác nhận. Đơn hàng vẫn được lưu trong ứng dụng.',
                     style: const TextStyle(
                       color: AppTheme.textSecondary,
                       height: 1.35,
@@ -162,6 +174,45 @@ class _ConfirmationEmailCard extends StatelessWidget {
                         ).pushNamed(AppRoutes.accountProfile),
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         label: const Text('Cập nhật email'),
+                      ),
+                    ),
+                  ],
+                  if (hasEmail && !isSent && order?.id.isNotEmpty == true) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        onPressed: provider.isCreating
+                            ? null
+                            : () async {
+                                final sent = await context
+                                    .read<OrderProvider>()
+                                    .resendConfirmationEmail(order!.id);
+                                if (!context.mounted) return;
+                                final message =
+                                    context
+                                        .read<OrderProvider>()
+                                        .selectedOrder
+                                        ?.confirmationEmailMessage ??
+                                    (sent
+                                        ? 'Đã gửi email.'
+                                        : 'Chưa gửi được email.');
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(message)),
+                                );
+                              },
+                        icon: provider.isCreating
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.email_outlined),
+                        label: Text(
+                          provider.isCreating ? 'Đang gửi...' : 'Gửi lại email',
+                        ),
                       ),
                     ),
                   ],

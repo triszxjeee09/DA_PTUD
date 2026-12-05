@@ -68,6 +68,14 @@ class OrderService {
     );
   }
 
+  Future<OrderDetailModel> resendConfirmationEmail(String orderId) {
+    return _requestOrderDetail(
+      () => _dioClient.post<dynamic>(
+        '${ApiConstants.orders}/$orderId/confirmation-email',
+      ),
+    );
+  }
+
   Future<List<OrderStatusHistoryModel>> getOrderStatusHistory(String orderId) {
     return _requestStatusHistories(
       () => _dioClient.get<dynamic>(

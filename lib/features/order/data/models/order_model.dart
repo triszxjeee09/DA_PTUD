@@ -27,6 +27,9 @@ class OrderModel {
     this.items = const [],
     this.createdAt,
     this.updatedAt,
+    this.confirmationEmailStatus,
+    this.confirmationEmailMessage,
+    this.confirmationEmailSentAt,
   });
 
   final String id;
@@ -54,6 +57,9 @@ class OrderModel {
   final List<OrderItemModel> items;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final String? confirmationEmailStatus;
+  final String? confirmationEmailMessage;
+  final DateTime? confirmationEmailSentAt;
 
   factory OrderModel.fromJson(Map<String, dynamic> json) {
     return OrderModel(
@@ -82,6 +88,13 @@ class OrderModel {
       items: _readItems(json['items']),
       createdAt: _readDateTime(json['createdAt']),
       updatedAt: _readDateTime(json['updatedAt']),
+      confirmationEmailStatus: _readNullableString(
+        json['confirmationEmailStatus'],
+      ),
+      confirmationEmailMessage: _readNullableString(
+        json['confirmationEmailMessage'],
+      ),
+      confirmationEmailSentAt: _readDateTime(json['confirmationEmailSentAt']),
     );
   }
 
@@ -112,6 +125,9 @@ class OrderModel {
       'items': items.map((item) => item.toJson()).toList(),
       'createdAt': createdAt?.toIso8601String(),
       'updatedAt': updatedAt?.toIso8601String(),
+      'confirmationEmailStatus': confirmationEmailStatus,
+      'confirmationEmailMessage': confirmationEmailMessage,
+      'confirmationEmailSentAt': confirmationEmailSentAt?.toIso8601String(),
     };
   }
 
